@@ -1,0 +1,6 @@
+scripts/build.cfg
+scripts/build-vm.cfg
+scripts/build-removable.cfg
+scripts/build-cachyos.cfg
+scripts/build-cachyos-vm.cfg
+scripts/build-cachyos-removable.cfg

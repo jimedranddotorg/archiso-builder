@@ -1,0 +1,2328 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# install-system — Unofficial CLI/TUI Offline Installer for Arch Linux & CachyOS
+# live ISOs (installed at /usr/local/bin/install-system).
+#
+# 7-step guided wizard with <Back> navigation, Summary step-jump, openSUSE-style
+# Btrfs subvolume + Snapper/grub-btrfs support, shell picker (bash/zsh/fish),
+# mkinitcpio -P target initramfs generation, and GRUB UEFI+BIOS installation.
+#
+# Usage (interactive, on the live ISO):
+#   sudo install-system [--tui | --cli | --no-color | --help]
+
+set -Eeuo pipefail
+
+# -----------------------------------------------------------------------------
+# Paths & Constants
+# -----------------------------------------------------------------------------
+SCRIPT_NAME="${BASH_SOURCE[0]:-$0}"
+SCRIPT_NAME="${SCRIPT_NAME##*/}"
+LIVE_BOOTMNT="/run/archiso/bootmnt"
+LIVE_ARCH_DIR="${LIVE_BOOTMNT}/arch"
+LIVE_IMAGE_PATH=""
+LIVE_IMAGE_TYPE=""
+
+# Curated UTF-8 locale list, synced with scripts/calamares/i18n/SUPPORTED
+SUPPORTED_LOCALES="aa_DJ.UTF-8 UTF-8
+af_ZA.UTF-8 UTF-8
+am_ET.UTF-8 UTF-8
+ar_EG.UTF-8 UTF-8
+ast_ES.UTF-8 UTF-8
+be_BY.UTF-8 UTF-8
+bg_BG.UTF-8 UTF-8
+bn_BD.UTF-8 UTF-8
+br_FR.UTF-8 UTF-8
+bs_BA.UTF-8 UTF-8
+ca_ES.UTF-8 UTF-8
+cs_CZ.UTF-8 UTF-8
+cy_GB.UTF-8 UTF-8
+da_DK.UTF-8 UTF-8
+de_AT.UTF-8 UTF-8
+de_CH.UTF-8 UTF-8
+de_DE.UTF-8 UTF-8
+el_GR.UTF-8 UTF-8
+en_AU.UTF-8 UTF-8
+en_CA.UTF-8 UTF-8
+en_GB.UTF-8 UTF-8
+en_IE.UTF-8 UTF-8
+en_NZ.UTF-8 UTF-8
+en_US.UTF-8 UTF-8
+en_ZA.UTF-8 UTF-8
+eo.UTF-8 UTF-8
+es_AR.UTF-8 UTF-8
+es_CL.UTF-8 UTF-8
+es_ES.UTF-8 UTF-8
+es_MX.UTF-8 UTF-8
+et_EE.UTF-8 UTF-8
+eu_ES.UTF-8 UTF-8
+fa_IR.UTF-8 UTF-8
+fi_FI.UTF-8 UTF-8
+fo_FO.UTF-8 UTF-8
+fr_BE.UTF-8 UTF-8
+fr_CA.UTF-8 UTF-8
+fr_CH.UTF-8 UTF-8
+fr_FR.UTF-8 UTF-8
+ga_IE.UTF-8 UTF-8
+gd_GB.UTF-8 UTF-8
+gl_ES.UTF-8 UTF-8
+gu_IN.UTF-8 UTF-8
+he_IL.UTF-8 UTF-8
+hi_IN.UTF-8 UTF-8
+hr_HR.UTF-8 UTF-8
+hu_HU.UTF-8 UTF-8
+hy_AM.UTF-8 UTF-8
+id_ID.UTF-8 UTF-8
+is_IS.UTF-8 UTF-8
+it_CH.UTF-8 UTF-8
+it_IT.UTF-8 UTF-8
+ja_JP.UTF-8 UTF-8
+ka_GE.UTF-8 UTF-8
+kk_KZ.UTF-8 UTF-8
+km_KH.UTF-8 UTF-8
+kn_IN.UTF-8 UTF-8
+ko_KR.UTF-8 UTF-8
+lg_UG.UTF-8 UTF-8
+lt_LT.UTF-8 UTF-8
+lv_LV.UTF-8 UTF-8
+mk_MK.UTF-8 UTF-8
+ml_IN.UTF-8 UTF-8
+mr_IN.UTF-8 UTF-8
+ms_MY.UTF-8 UTF-8
+mt_MT.UTF-8 UTF-8
+nb_NO.UTF-8 UTF-8
+nl_BE.UTF-8 UTF-8
+nl_NL.UTF-8 UTF-8
+nn_NO.UTF-8 UTF-8
+oc_FR.UTF-8 UTF-8
+pa_PK.UTF-8 UTF-8
+pl_PL.UTF-8 UTF-8
+pt_BR.UTF-8 UTF-8
+pt_PT.UTF-8 UTF-8
+ro_RO.UTF-8 UTF-8
+ru_RU.UTF-8 UTF-8
+ru_UA.UTF-8 UTF-8
+si_LK.UTF-8 UTF-8
+sk_SK.UTF-8 UTF-8
+sl_SI.UTF-8 UTF-8
+sq_AL.UTF-8 UTF-8
+sr_RS.UTF-8 UTF-8
+sv_SE.UTF-8 UTF-8
+sw_KE.UTF-8 UTF-8
+ta_IN.UTF-8 UTF-8
+te_IN.UTF-8 UTF-8
+tg_TJ.UTF-8 UTF-8
+th_TH.UTF-8 UTF-8
+tl_PH.UTF-8 UTF-8
+tr_TR.UTF-8 UTF-8
+uk_UA.UTF-8 UTF-8
+vi_VN.UTF-8 UTF-8
+wa_BE.UTF-8 UTF-8
+xh_ZA.UTF-8 UTF-8
+zh_CN.UTF-8 UTF-8
+zh_HK.UTF-8 UTF-8
+zh_SG.UTF-8 UTF-8
+zh_TW.UTF-8 UTF-8
+zu_ZA.UTF-8 UTF-8"
+
+COMMON_LOCALES=(
+    "en_US.UTF-8"
+    "en_GB.UTF-8"
+    "id_ID.UTF-8"
+    "de_DE.UTF-8"
+    "fr_FR.UTF-8"
+    "es_ES.UTF-8"
+    "pt_BR.UTF-8"
+    "it_IT.UTF-8"
+    "nl_NL.UTF-8"
+    "pl_PL.UTF-8"
+    "ru_RU.UTF-8"
+    "ja_JP.UTF-8"
+    "ko_KR.UTF-8"
+    "zh_CN.UTF-8"
+    "zh_TW.UTF-8"
+)
+
+TARGET_ROOT="/mnt/avb-target"
+MOUNT_POINTS=()
+SWAP_ACTIVATED=0
+DISTRO_ID="arch"
+DISTRO_NAME="Arch Linux"
+STEP_NUM=1
+STEP_TOTAL=7
+STEP_LABEL=""
+CURRENT_INSTALL_STEP=""
+INSTALL_LOG="/var/log/install-system.log"
+DIALOGRC_FILE=""
+GAUGE_FIFO=""
+GAUGE_PID=""
+GAUGE_FD_OPEN=0
+
+# User answers (preserved across < Back navigation and summary edits)
+LOCALE="en_US.UTF-8"
+LANG_CHOICE="en_US.UTF-8"
+COUNTRY="US"
+KEYBOARD_LAYOUT="us"
+KEYBOARD_VARIANT=""
+TIMEZONE=""
+DISK_MODE="erase"
+DISK_TARGET=""
+DISK_TARGET_DESC=""
+EFI_PART=""
+ROOT_PART=""
+SWAP_PART=""
+FORMAT_ROOT=1
+ROOT_FSTYPE="ext4"
+BTRFS_OPENSUSE_LAYOUT=0
+FORMAT_EFI=1
+FORMAT_SWAP=1
+USERNAME=""
+FULLNAME=""
+PASSWORD=""
+HOSTNAME=""
+USER_SHELL="/bin/bash"
+
+UI_MODE=""
+FORCED_UI_MODE=""
+USE_NTP=1
+NTP_CHECKED=0
+REPLY=""
+UI_BACK=0
+
+# -----------------------------------------------------------------------------
+# Output, Unicode & Branding Helpers
+# -----------------------------------------------------------------------------
+USE_COLOR=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
+    USE_COLOR=1
+fi
+
+setup_colors() {
+    if [ "$USE_COLOR" -eq 1 ]; then
+        C_RESET=$'\033[0m'
+        C_BOLD=$'\033[1m'
+        C_DIM=$'\033[2m'
+        C_RED=$'\033[31m'
+        C_GREEN=$'\033[32m'
+        C_YELLOW=$'\033[33m'
+        if [[ "${TERM:-}" == *256color* || -n "${COLORTERM:-}" ]]; then
+            if [ "$DISTRO_ID" = "cachyos" ]; then
+                C_ACCENT=$'\033[1;38;5;43m'
+            else
+                C_ACCENT=$'\033[1;38;5;39m'
+            fi
+        else
+            C_ACCENT=$'\033[1;36m'
+        fi
+    else
+        C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""
+        C_GREEN=""; C_YELLOW=""; C_ACCENT=""
+    fi
+}
+
+SYM_INFO="i"
+SYM_OK="+"
+SYM_WARN="!"
+SYM_ERR="x"
+SYM_PTR=">"
+RULE_CHAR="-"
+BANNER_CHAR="="
+BAR_FILL="#"
+BAR_EMPTY="."
+BOX_TL="+" BOX_TR="+" BOX_BL="+" BOX_BR="+" BOX_V="|"
+if [ "${TERM:-}" != "dumb" ] && [[ "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" =~ [Uu][Tt][Ff]-?8 ]]; then
+    SYM_INFO="•"
+    SYM_OK="✓"
+    SYM_WARN="!"
+    SYM_ERR="✗"
+    SYM_PTR="›"
+    RULE_CHAR="─"
+    BANNER_CHAR="═"
+    BAR_FILL="█"
+    BAR_EMPTY="░"
+    BOX_TL="┌" BOX_TR="┐" BOX_BL="└" BOX_BR="┘" BOX_V="│"
+fi
+
+setup_colors
+
+show_help() {
+    cat <<EOF
+${SCRIPT_NAME} — Unofficial CLI/TUI Offline Installer for Arch Linux & CachyOS Live ISOs
+
+USAGE
+  sudo ${SCRIPT_NAME} [OPTIONS]
+
+OPTIONS
+  --tui           Use the interactive whiptail/dialog TUI wizard
+  --cli, --text   Use clean line-by-line CLI prompts
+  --no-color      Disable ANSI colors (also respects NO_COLOR)
+  -h, --help      Show this help message and exit
+
+NAVIGATION
+  • TUI mode: Use Arrow keys, Tab, and Enter. Choose <Back> to return to the
+    previous step, or edit any section from the final Summary screen.
+  • CLI mode: Press Enter to accept [default], or type 'back' ('b') at any prompt.
+EOF
+}
+
+parse_cli_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --tui)        FORCED_UI_MODE="tui"; shift ;;
+            --cli|--text) FORCED_UI_MODE="text"; shift ;;
+            --no-color)   USE_COLOR=0; setup_colors; shift ;;
+            -h|--help)    show_help; exit 0 ;;
+            *)
+                printf 'Unknown option: %s (run "%s --help" for usage)\n' "$1" "$SCRIPT_NAME" >&2
+                exit 1
+                ;;
+        esac
+    done
+}
+
+term_cols() {
+    local cols="${COLUMNS:-}"
+    if [[ ! "$cols" =~ ^[0-9]+$ ]] && command -v tput >/dev/null 2>&1 && [ -t 1 ]; then
+        cols="$(tput cols 2>/dev/null || true)"
+    fi
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+    echo "$cols"
+}
+
+term_lines() {
+    local lines="${LINES:-}"
+    if [[ ! "$lines" =~ ^[0-9]+$ ]] && command -v tput >/dev/null 2>&1 && [ -t 1 ]; then
+        lines="$(tput lines 2>/dev/null || true)"
+    fi
+    [[ "$lines" =~ ^[0-9]+$ ]] || lines=24
+    echo "$lines"
+}
+
+rule_width() {
+    local w=$(( $(term_cols) - 2 ))
+    (( w > 76 )) && w=76
+    (( w < 48 )) && w=48
+    echo "$w"
+}
+
+repeat_char() {
+    local ch="$1" count="$2" out="" i
+    for (( i=0; i<count; i++ )); do
+        out+="$ch"
+    done
+    printf '%s\n' "$out"
+}
+
+detect_live_distro() {
+    if [ -r /etc/os-release ] && grep -qs '^ID=cachyos' /etc/os-release; then
+        DISTRO_ID="cachyos"
+        DISTRO_NAME="CachyOS"
+    else
+        DISTRO_ID="arch"
+        DISTRO_NAME="Arch Linux"
+    fi
+}
+
+boot_mode_label() {
+    if [ -d /sys/firmware/efi ]; then
+        echo "UEFI"
+    else
+        echo "Legacy BIOS"
+    fi
+}
+
+have_whiptail() { command -v whiptail >/dev/null 2>&1; }
+have_dialog()   { command -v dialog   >/dev/null 2>&1; }
+
+apply_installer_theme() {
+    detect_live_distro
+    setup_colors
+
+    if [ "$DISTRO_ID" = "cachyos" ]; then
+        export NEWT_COLORS="root=cyan,black:border=black,lightgray:window=black,lightgray:shadow=black,black:title=black,cyan:button=black,lightgray:actbutton=black,cyan:compactbutton=black,lightgray:checkbox=black,lightgray:actcheckbox=black,cyan:entry=white,black:disentry=gray,lightgray:label=black,lightgray:listbox=black,lightgray:actlistbox=black,cyan:sellistbox=white,black:actsellistbox=black,cyan:textbox=black,lightgray:acttextbox=black,cyan:emptyscale=white,black:fullscale=black,cyan:helpline=cyan,black:roottext=cyan,black"
+    else
+        export NEWT_COLORS="root=white,blue:border=black,lightgray:window=black,lightgray:shadow=black,black:title=white,blue:button=black,lightgray:actbutton=white,blue:compactbutton=black,lightgray:checkbox=black,lightgray:actcheckbox=white,blue:entry=white,black:disentry=gray,lightgray:label=black,lightgray:listbox=black,lightgray:actlistbox=white,blue:sellistbox=white,black:actsellistbox=white,blue:textbox=black,lightgray:acttextbox=white,blue:emptyscale=white,black:fullscale=white,blue:helpline=white,blue:roottext=white,blue"
+    fi
+
+    if ! have_whiptail && have_dialog; then
+        if [ -z "$DIALOGRC_FILE" ]; then
+            DIALOGRC_FILE="$(mktemp "${TMPDIR:-/tmp}/install-system-dialogrc.XXXXXX" 2>/dev/null || true)"
+        fi
+        if [ -n "$DIALOGRC_FILE" ]; then
+            if [ "$DISTRO_ID" = "cachyos" ]; then
+                cat > "$DIALOGRC_FILE" <<'EOF'
+use_shadow = ON
+use_colors = ON
+screen_color = (CYAN,BLACK,ON)
+dialog_color = (BLACK,WHITE,OFF)
+title_color = (BLACK,CYAN,ON)
+border_color = (BLACK,WHITE,ON)
+button_active_color = (BLACK,CYAN,ON)
+button_inactive_color = (BLACK,WHITE,OFF)
+button_key_active_color = (BLACK,CYAN,ON)
+button_key_inactive_color = (CYAN,WHITE,ON)
+button_label_active_color = (BLACK,CYAN,ON)
+button_label_inactive_color = (BLACK,WHITE,OFF)
+inputbox_color = (WHITE,BLACK,ON)
+inputbox_border_color = (BLACK,WHITE,OFF)
+menubox_color = (BLACK,WHITE,OFF)
+menubox_border_color = (BLACK,WHITE,OFF)
+item_color = (BLACK,WHITE,OFF)
+item_selected_color = (BLACK,CYAN,ON)
+tag_color = (CYAN,WHITE,ON)
+tag_selected_color = (BLACK,CYAN,ON)
+gauge_color = (BLACK,CYAN,ON)
+EOF
+            else
+                cat > "$DIALOGRC_FILE" <<'EOF'
+use_shadow = ON
+use_colors = ON
+screen_color = (WHITE,BLUE,ON)
+dialog_color = (BLACK,WHITE,OFF)
+title_color = (WHITE,BLUE,ON)
+border_color = (BLACK,WHITE,ON)
+button_active_color = (WHITE,BLUE,ON)
+button_inactive_color = (BLACK,WHITE,OFF)
+button_key_active_color = (WHITE,BLUE,ON)
+button_key_inactive_color = (BLUE,WHITE,ON)
+button_label_active_color = (WHITE,BLUE,ON)
+button_label_inactive_color = (BLACK,WHITE,OFF)
+inputbox_color = (WHITE,BLACK,ON)
+inputbox_border_color = (BLACK,WHITE,OFF)
+menubox_color = (BLACK,WHITE,OFF)
+menubox_border_color = (BLACK,WHITE,OFF)
+item_color = (BLACK,WHITE,OFF)
+item_selected_color = (WHITE,BLUE,ON)
+tag_color = (BLUE,WHITE,ON)
+tag_selected_color = (WHITE,BLUE,ON)
+gauge_color = (WHITE,BLUE,ON)
+EOF
+            fi
+            export DIALOGRC="$DIALOGRC_FILE"
+        fi
+    fi
+}
+
+step_progress_dots() {
+    local cur="${1:-$STEP_NUM}" tot="${2:-$STEP_TOTAL}" out="" i
+    for (( i=1; i<=tot; i++ )); do
+        if (( i < cur )); then out+="■"
+        elif (( i == cur )); then out+="▶"
+        else out+="□"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+current_backtitle() {
+    local arch_str boot_str
+    arch_str="$(uname -m)"
+    boot_str="$(boot_mode_label)"
+    if [ -n "$STEP_LABEL" ]; then
+        printf '%s Installer (%s · %s)   |   %s' "$DISTRO_NAME" "$arch_str" "$boot_str" "$STEP_LABEL"
+    else
+        printf '%s Installer (%s · %s)' "$DISTRO_NAME" "$arch_str" "$boot_str"
+    fi
+}
+
+info()  { printf '  %s%s%s  %s\n' "$C_ACCENT" "$SYM_INFO" "$C_RESET" "$*"; }
+ok()    { printf '  %s%s%s  %s%s%s\n' "$C_GREEN$C_BOLD" "$SYM_OK" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
+warn()  { printf '  %s%s%s  %s%s%s\n' "$C_YELLOW$C_BOLD" "$SYM_WARN" "$C_RESET" "$C_BOLD" "$*" "$C_RESET" >&2; }
+err()   { printf '  %s%s%s  %s%s%s\n' "$C_RED$C_BOLD" "$SYM_ERR" "$C_RESET" "$C_BOLD" "$*" "$C_RESET" >&2; }
+hr()    { printf '  %s%s%s\n' "$C_DIM" "$(repeat_char "$RULE_CHAR" "$(( $(rule_width) - 2 ))")" "$C_RESET"; }
+
+step() {
+    printf '\n  %s%s%s %s%s%s\n' "$C_ACCENT" "${RULE_CHAR}${RULE_CHAR}" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"
+}
+
+banner() {
+    local w=$(( $(rule_width) - 2 ))
+    printf '\n  %s%s%s%s\n' "$C_ACCENT" "$BOX_TL" "$(repeat_char "$BANNER_CHAR" "$((w - 2))")" "$BOX_TR"
+    printf '  %s%s%s  %s%-*s%s%s%s\n' "$C_ACCENT" "$BOX_V" "$C_RESET" "$C_BOLD" "$((w - 4))" "$*" "$C_ACCENT" "$BOX_V" "$C_RESET"
+    printf '  %s%s%s%s\n' "$C_ACCENT" "$BOX_BL" "$(repeat_char "$BANNER_CHAR" "$((w - 2))")" "$BOX_BR$C_RESET"
+}
+
+cli_context_crumb() {
+    local parts=() p out=""
+    [ -n "$LOCALE" ] && [ "$STEP_NUM" -gt 2 ] && parts+=("Lang: ${LOCALE}")
+    [ -n "$KEYBOARD_LAYOUT" ] && [ "$STEP_NUM" -gt 3 ] && parts+=("Key: ${KEYBOARD_LAYOUT}${KEYBOARD_VARIANT:+:$KEYBOARD_VARIANT}")
+    [ -n "$TIMEZONE" ] && [ "$STEP_NUM" -gt 4 ] && parts+=("TZ: ${TIMEZONE}")
+    [ -n "$DISK_TARGET" ] && [ "$STEP_NUM" -gt 5 ] && parts+=("Disk: ${DISK_TARGET} (${DISK_MODE})")
+    [ -n "$USERNAME" ] && [ "$STEP_NUM" -gt 6 ] && parts+=("User: ${USERNAME}@${HOSTNAME}")
+    if [ "${#parts[@]}" -gt 0 ]; then
+        for p in "${parts[@]}"; do out+="${out:+  ·  }${p}"; done
+        printf '  %s%s%s\n' "$C_DIM" "$out" "$C_RESET"
+    fi
+}
+
+step_begin() {
+    local num="$1" total="$2" title="$3" subtitle="${4:-}"
+    STEP_NUM="$num"
+    STEP_TOTAL="$total"
+    STEP_LABEL="[$(step_progress_dots "$num" "$total")] Step ${num}/${total}: ${title}"
+    UI_BACK=0
+    if [ "$UI_MODE" != "tui" ]; then
+        printf '\n'
+        hr
+        printf '  %s[%s] Step %d of %d%s  —  %s%s%s\n' \
+            "$C_ACCENT$C_BOLD" "$(step_progress_dots "$num" "$total")" "$num" "$total" "$C_RESET" \
+            "$C_BOLD" "$title" "$C_RESET"
+        cli_context_crumb
+        hr
+        [ -n "$subtitle" ] && info "$subtitle"
+        if [ "$num" -gt 1 ]; then
+            printf '  %sTip: Press Enter for [default], or type "back" to return to Step %d.%s\n' \
+                "$C_DIM" "$((num - 1))" "$C_RESET"
+        fi
+    fi
+}
+
+step_done() {
+    [ "$UI_MODE" != "tui" ] && ok "$*"
+}
+
+close_gauge() {
+    if [ "${GAUGE_FD_OPEN:-0}" -eq 1 ]; then
+        { exec 3>&-; } 2>/dev/null || true
+        GAUGE_FD_OPEN=0
+    fi
+    if [ -n "${GAUGE_PID:-}" ]; then
+        wait "$GAUGE_PID" 2>/dev/null || true
+        GAUGE_PID=""
+    fi
+    if [ -n "${GAUGE_FIFO:-}" ] && [ -p "$GAUGE_FIFO" ]; then
+        rm -f "$GAUGE_FIFO" 2>/dev/null || true
+        GAUGE_FIFO=""
+    fi
+}
+
+die() {
+    trap - EXIT ERR
+    close_gauge
+    if [ "${UI_MODE:-}" = "tui" ] && (have_whiptail || have_dialog); then
+        local err_msg
+        err_msg="$(printf '%b' "$*")"
+        if [ -f "${INSTALL_LOG:-}" ] && [ -s "$INSTALL_LOG" ]; then
+            local log_tail
+            log_tail="$(tail -n 12 "$INSTALL_LOG" 2>/dev/null || true)"
+            err_msg="${err_msg}"$'\n\n'"Last log lines (${INSTALL_LOG}):"$'\n'"${log_tail}"
+        fi
+        local err_h err_w
+        read -r err_h err_w < <(tui_box_dims "$(tui_text_height "$err_msg" 14 76)" 76)
+        if have_whiptail; then
+            whiptail --backtitle "$(current_backtitle)" --title "Installation Stopped" --ok-button "Close" --msgbox "$err_msg" "$err_h" "$err_w" || true
+        else
+            dialog --backtitle "$(current_backtitle)" --title "Installation Stopped" --ok-label "Close" --msgbox "$err_msg" "$err_h" "$err_w" || true
+        fi
+        tput clear 2>/dev/null || true
+    fi
+    printf '\n' >&2
+    err "$*"
+    if [ -f "${INSTALL_LOG:-}" ] && [ -s "$INSTALL_LOG" ]; then
+        printf '  %sFull installation log: %s%s\n' "$C_DIM" "$INSTALL_LOG" "$C_RESET" >&2
+    fi
+    cleanup_mounts
+    exit 1
+}
+
+trap 'on_interrupt' INT TERM
+trap 'cleanup_mounts' EXIT
+on_interrupt() {
+    trap - EXIT ERR
+    close_gauge
+    [ "${UI_MODE:-}" = "tui" ] && { tput clear 2>/dev/null || true; }
+    printf '\n' >&2
+    err "Interrupted by user. Unmounting target filesystems and aborting."
+    cleanup_mounts
+    exit 130
+}
+
+cleanup_mounts() {
+    close_gauge
+    local idx mp=""
+    for (( idx=${#MOUNT_POINTS[@]}-1 ; idx>=0 ; idx-- )); do
+        mp="${MOUNT_POINTS[$idx]}"
+        [ -n "$mp" ] || continue
+        if mountpoint -q "$mp" 2>/dev/null; then
+            umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+        fi
+    done
+    MOUNT_POINTS=()
+    if [ "${SWAP_ACTIVATED:-0}" -eq 1 ] && [ -n "${SWAP_PART:-}" ]; then
+        swapoff "$SWAP_PART" 2>/dev/null || true
+    fi
+    SWAP_ACTIVATED=0
+    [ -d "$TARGET_ROOT" ] && rmdir "$TARGET_ROOT" 2>/dev/null || true
+    if [ -n "${DIALOGRC_FILE:-}" ] && [ -f "$DIALOGRC_FILE" ]; then
+        rm -f "$DIALOGRC_FILE" 2>/dev/null || true
+        DIALOGRC_FILE=""
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# Prompt Helpers (CLI Mode)
+# -----------------------------------------------------------------------------
+is_back_token() {
+    case "${1,,}" in
+        b|back|prev|previous) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+text_input() {
+    local prompt="$1" default="${2:-}" allow_back="${3:-1}" value=""
+    if [ -n "$default" ]; then
+        printf '  %s%s%s %s[%s]%s: ' "$C_BOLD" "$prompt" "$C_RESET" "$C_GREEN" "$default" "$C_RESET"
+    else
+        printf '  %s%s%s: ' "$C_BOLD" "$prompt" "$C_RESET"
+    fi
+    IFS= read -r value || die "Input closed — aborting installer."
+    if [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && is_back_token "$value"; then
+        UI_BACK=1; REPLY="__back__"; return 0
+    fi
+    if [ -z "$value" ] && [ -n "$default" ]; then REPLY="$default"; else REPLY="$value"; fi
+}
+
+text_password() {
+    local prompt="$1" allow_back="${2:-1}" value=""
+    printf '  %s%s%s %s(input hidden, or type "back")%s: ' "$C_BOLD" "$prompt" "$C_RESET" "$C_DIM" "$C_RESET"
+    IFS= read -rs value || die "Input closed — aborting installer."
+    printf '\n'
+    if [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && is_back_token "$value"; then
+        UI_BACK=1; REPLY="__back__"; return 0
+    fi
+    REPLY="$value"
+}
+
+text_yesno() {
+    local prompt="$1" default="${2:-}" allow_back="${3:-1}" ans="" suffix=""
+    if [ "$default" = "y" ]; then suffix=" [Y/n]"
+    elif [ "$default" = "n" ]; then suffix=" [y/N]"
+    else suffix=" [y/n]"; fi
+    while :; do
+        printf '  %s%s%s%s%s%s: ' "$C_BOLD" "$prompt" "$C_RESET" "$C_GREEN" "$suffix" "$C_RESET"
+        IFS= read -r ans || die "Input closed — aborting installer."
+        if [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && is_back_token "$ans"; then
+            UI_BACK=1; REPLY="__back__"; return 0
+        fi
+        ans="${ans:-$default}"
+        case "$ans" in
+            y|Y|yes|YES) REPLY="y"; return 0 ;;
+            n|N|no|NO)   REPLY="n"; return 0 ;;
+            *) warn "Please answer 'y' or 'n'$([ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && printf " (or 'back')")." ;;
+        esac
+    done
+}
+
+text_choice() {
+    local prompt="$1" default="$2"; shift 2
+    local i=1 choice
+    printf '\n  %s%s%s\n' "$C_BOLD" "$prompt" "$C_RESET"
+    for choice in "$@"; do
+        if [ "$i" -eq "$default" ]; then
+            printf '  %s%s %2d)%s %s%s%s %s[default]%s\n' \
+                "$C_GREEN$C_BOLD" "$SYM_PTR" "$i" "$C_RESET" "$C_BOLD" "$choice" "$C_RESET" "$C_GREEN" "$C_RESET"
+        else
+            printf '     %2d) %s\n' "$i" "$choice"
+        fi
+        i=$((i+1))
+    done
+    local ans
+    while :; do
+        printf '\n  %sSelect%s %s[1-%d, Enter=%d]%s: ' "$C_BOLD" "$C_RESET" "$C_GREEN" "$(($#))" "$default" "$C_RESET"
+        IFS= read -r ans || die "Input closed — aborting installer."
+        if [ "$STEP_NUM" -gt 1 ] && is_back_token "$ans"; then
+            UI_BACK=1; REPLY="__back__"; return 0
+        fi
+        ans="${ans:-$default}"
+        if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le $# ]; then
+            REPLY="${!ans}"; return 0
+        fi
+        warn "Invalid choice '$ans' — enter a number from 1 to $#."
+    done
+}
+
+print_columns() {
+    local def_idx="$1" col_w="$2"
+    shift 2
+    local -a items=("$@")
+    local count="${#items[@]}"
+    local tcols ncols rows r c idx text max_text_len
+    tcols="$(term_cols)"
+    ncols=$(( (tcols - 2) / col_w ))
+    (( ncols < 1 )) && ncols=1
+    (( ncols > 3 )) && ncols=3
+    rows=$(( (count + ncols - 1) / ncols ))
+    max_text_len=$(( col_w - 8 ))
+    for (( r=0; r<rows; r++ )); do
+        printf '  '
+        for (( c=0; c<ncols; c++ )); do
+            idx=$(( c * rows + r ))
+            if (( idx < count )); then
+                text="${items[$idx]}"
+                (( ${#text} > max_text_len )) && text="${text:0:$((max_text_len - 1))}…"
+                if (( idx + 1 == def_idx )); then
+                    printf '%s%s %2d) %-*s%s' "$C_GREEN$C_BOLD" "$SYM_PTR" "$((idx + 1))" "$max_text_len" "$text" "$C_RESET"
+                else
+                    printf '  %2d) %-*s' "$((idx + 1))" "$max_text_len" "$text"
+                fi
+            fi
+        done
+        printf '\n'
+    done
+}
+
+# -----------------------------------------------------------------------------
+# Prompt Helpers (TUI Mode)
+# -----------------------------------------------------------------------------
+tui_box_dims() {
+    local desired_h="$1" desired_w="$2"
+    local rows cols max_h max_w h w
+    rows="$(term_lines)"
+    cols="$(term_cols)"
+    max_h=$(( rows - 3 ))
+    max_w=$(( cols - 4 ))
+    (( max_h < 12 )) && max_h=12
+    (( max_w < 52 )) && max_w=52
+    h="$desired_h"
+    w="$desired_w"
+    (( h > max_h )) && h="$max_h"
+    (( w > max_w )) && w="$max_w"
+    printf '%d %d\n' "$h" "$w"
+}
+
+tui_count_wrapped_lines() {
+    local text="$1" wrap_w="${2:-68}"
+    (( wrap_w < 30 )) && wrap_w=30
+    local total=0 line len
+    while IFS= read -r line; do
+        len="${#line}"
+        if (( len == 0 )); then total=$(( total + 1 ))
+        else total=$(( total + (len + wrap_w - 1) / wrap_w ))
+        fi
+    done <<< "$text"
+    (( total < 1 )) && total=1
+    printf '%d\n' "$total"
+}
+
+tui_text_height() {
+    local msg="$1" min_h="${2:-10}" box_w="${3:-76}"
+    local expanded lines h
+    expanded="$(printf '%b' "$msg")"
+    lines="$(tui_count_wrapped_lines "$expanded" "$(( box_w - 6 ))")"
+    h=$(( lines + 6 ))
+    (( h < min_h )) && h="$min_h"
+    printf '%d\n' "$h"
+}
+
+tui_msg() {
+    local title="$1" raw_msg="$2" ok_lbl="${3:-Continue}"
+    local msg rc=0 h w desired_h
+    msg="$(printf '%b' "$raw_msg")"
+    desired_h="$(tui_text_height "$msg" 11 76)"
+    read -r h w < <(tui_box_dims "$desired_h" 76)
+    if have_whiptail; then
+        whiptail --backtitle "$(current_backtitle)" --title " $title " --ok-button "$ok_lbl" --msgbox "$msg" "$h" "$w" || rc=$?
+    else
+        dialog --backtitle "$(current_backtitle)" --title " $title " --ok-label "$ok_lbl" --msgbox "$msg" "$h" "$w" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; return 0; }
+        die "Cancelled by user."
+    fi
+}
+
+tui_warn() {
+    local title="$1" raw_msg="$2" msg h w
+    msg="$(printf '%b' "$raw_msg")"
+    read -r h w < <(tui_box_dims "$(tui_text_height "$msg" 10 74)" 74)
+    if have_whiptail; then
+        whiptail --backtitle "$(current_backtitle)" --title " ! $title " --ok-button "OK" --msgbox "$msg" "$h" "$w" || true
+    else
+        dialog --backtitle "$(current_backtitle)" --title " ! $title " --ok-label "OK" --msgbox "$msg" "$h" "$w" || true
+    fi
+}
+
+tui_yesno() {
+    local title="$1" raw_text="$2" default="${3:-y}" yes_lbl="${4:-Yes}" no_lbl="${5:-No}"
+    local text rc=0 h w desired_h
+    text="$(printf '%b' "$raw_text")"
+    local -a extra=()
+    { [ "$default" = "n" ] || [ "$default" = "1" ]; } && extra+=(--defaultno)
+    desired_h="$(tui_text_height "$text" 10 76)"
+    read -r h w < <(tui_box_dims "$desired_h" 76)
+    if have_whiptail; then
+        whiptail --backtitle "$(current_backtitle)" --title " $title " --yes-button "$yes_lbl" --no-button "$no_lbl" "${extra[@]}" --yesno "$text" "$h" "$w" || rc=$?
+    else
+        dialog --backtitle "$(current_backtitle)" --title " $title " --yes-label "$yes_lbl" --no-label "$no_lbl" "${extra[@]}" --yesno "$text" "$h" "$w" || rc=$?
+    fi
+    if [ "$rc" -eq 255 ]; then
+        [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; REPLY="n"; return 0; }
+        die "Cancelled by user."
+    elif [ "$rc" -eq 0 ]; then REPLY="y"
+    else REPLY="n"
+    fi
+}
+
+tui_input() {
+    local title="$1" raw_text="$2" default="${3:-}" allow_back="${4:-1}"
+    local text rc=0 h w desired_h cancel_lbl="Back"
+    [ "$STEP_NUM" -le 1 ] || [ "$allow_back" -eq 0 ] && cancel_lbl="Cancel"
+    text="$(printf '%b' "$raw_text")"
+    desired_h="$(tui_text_height "$text" 10 74)"
+    (( desired_h < 11 )) && desired_h=11
+    read -r h w < <(tui_box_dims "$desired_h" 74)
+    if have_whiptail; then
+        REPLY="$(whiptail --backtitle "$(current_backtitle)" --title " $title " --ok-button "Continue" --cancel-button "$cancel_lbl" --inputbox "$text" "$h" "$w" "$default" 3>&1 1>&2 2>&3)" || rc=$?
+    else
+        REPLY="$(dialog --backtitle "$(current_backtitle)" --title " $title " --ok-label "Continue" --cancel-label "$cancel_lbl" --inputbox "$text" "$h" "$w" "$default" 3>&1 1>&2 2>&3)" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; REPLY="__back__"; return 0; }
+        die "Cancelled by user."
+    fi
+    [ -z "$REPLY" ] && [ -n "$default" ] && REPLY="$default"
+}
+
+tui_password() {
+    local title="$1" raw_text="$2" allow_back="${3:-1}"
+    local text rc=0 h w desired_h cancel_lbl="Back"
+    [ "$STEP_NUM" -le 1 ] || [ "$allow_back" -eq 0 ] && cancel_lbl="Cancel"
+    text="$(printf '%b' "$raw_text")"
+    desired_h="$(tui_text_height "$text" 10 74)"
+    (( desired_h < 11 )) && desired_h=11
+    read -r h w < <(tui_box_dims "$desired_h" 74)
+    if have_whiptail; then
+        REPLY="$(whiptail --backtitle "$(current_backtitle)" --title " $title " --ok-button "Continue" --cancel-button "$cancel_lbl" --passwordbox "$text" "$h" "$w" 3>&1 1>&2 2>&3)" || rc=$?
+    else
+        REPLY="$(dialog --backtitle "$(current_backtitle)" --title " $title " --ok-label "Continue" --cancel-label "$cancel_lbl" --insecure --passwordbox "$text" "$h" "$w" 3>&1 1>&2 2>&3)" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; REPLY="__back__"; return 0; }
+        die "Cancelled by user."
+    fi
+}
+
+tui_menu() {
+    local title="$1" raw_text="$2" default="$3"; shift 3
+    local text rc=0 count max_h w prompt_lines chrome_h max_list list_h h
+    local ok_lbl="Select" cancel_lbl="Back"
+    [ "$STEP_NUM" -le 1 ] && cancel_lbl="Exit"
+    text="$(printf '%b' "$raw_text")"
+    count=$(( $# / 2 ))
+    read -r max_h w < <(tui_box_dims 22 76)
+    prompt_lines="$(tui_count_wrapped_lines "$text" "$(( w - 6 ))")"
+    chrome_h=$(( prompt_lines + 7 ))
+    max_list=$(( max_h - chrome_h ))
+    (( max_list < 4 )) && max_list=4
+    list_h=$(( count > max_list ? max_list : count ))
+    h=$(( list_h + chrome_h ))
+    (( h > max_h )) && h="$max_h"
+
+    local -a cmd_prefix=()
+    [ -n "$default" ] && cmd_prefix=(--default-item "$default")
+    if have_whiptail; then
+        REPLY="$(whiptail --backtitle "$(current_backtitle)" --title " $title " --ok-button "$ok_lbl" --cancel-button "$cancel_lbl" "${cmd_prefix[@]}" --menu "$text" "$h" "$w" "$list_h" "$@" 3>&1 1>&2 2>&3)" || rc=$?
+    else
+        REPLY="$(dialog --backtitle "$(current_backtitle)" --title " $title " --ok-label "$ok_lbl" --cancel-label "$cancel_lbl" "${cmd_prefix[@]}" --menu "$text" "$h" "$w" "$list_h" "$@" 3>&1 1>&2 2>&3)" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; REPLY="__back__"; return 0; }
+        die "Cancelled by user."
+    fi
+}
+
+open_gauge() {
+    local title="$1" init_msg="$2" h w
+    read -r h w < <(tui_box_dims 9 74)
+    GAUGE_FIFO="$(mktemp -u "${TMPDIR:-/tmp}/install-system-gauge.XXXXXX")"
+    mkfifo "$GAUGE_FIFO"
+    if have_whiptail; then
+        whiptail --backtitle "$(current_backtitle)" --title " $title " --gauge "$init_msg" "$h" "$w" 0 < "$GAUGE_FIFO" &
+    else
+        dialog --backtitle "$(current_backtitle)" --title " $title " --gauge "$init_msg" "$h" "$w" 0 < "$GAUGE_FIFO" &
+    fi
+    GAUGE_PID=$!
+    exec 3> "$GAUGE_FIFO"
+    GAUGE_FD_OPEN=1
+}
+
+cli_draw_progress_bar() {
+    local pct="$1" msg="$2"
+    local bar_w=24 filled=$(( (pct * 24) / 100 )) empty i bar=""
+    (( filled > bar_w )) && filled="$bar_w"
+    (( filled < 0 )) && filled=0
+    empty=$(( bar_w - filled ))
+    for (( i=0; i<filled; i++ )); do bar+="$BAR_FILL"; done
+    for (( i=0; i<empty; i++ ));  do bar+="$BAR_EMPTY"; done
+    if [ -t 1 ]; then
+        printf '\r\033[K  %s[%s]%s %s%3d%%%s  %s' "$C_ACCENT" "$bar" "$C_RESET" "$C_BOLD" "$pct" "$C_RESET" "$msg"
+    else
+        printf '  [%3d%%] %s\n' "$pct" "$msg"
+    fi
+}
+
+progress_update() {
+    local pct="$1" msg="$2"
+    if [ "$UI_MODE" = "tui" ] && [ "${GAUGE_FD_OPEN:-0}" -eq 1 ]; then
+        if [ -n "${GAUGE_PID:-}" ] && kill -0 "$GAUGE_PID" 2>/dev/null; then
+            printf 'XXX\n%d\n%s\nXXX\n' "$pct" "$msg" >&3 2>/dev/null || true
+        fi
+    elif [ "$UI_MODE" != "tui" ]; then
+        cli_draw_progress_bar "$pct" "$msg"
+    fi
+}
+
+ui_msg() {
+    if [ "$UI_MODE" = "tui" ]; then tui_msg "$@"
+    else
+        local t="$1" raw_m="$2"
+        printf '\n  %s%s%s\n' "$C_BOLD" "$t" "$C_RESET"
+        while IFS= read -r line; do printf '  %s\n' "$line"; done < <(printf '%b\n' "$raw_m")
+        printf '\n  %sPress Enter to continue...%s ' "$C_DIM" "$C_RESET"
+        IFS= read -r _ || die "Input closed — aborting installer."
+    fi
+}
+ui_warn()     { if [ "$UI_MODE" = "tui" ]; then tui_warn "$1" "$2"; else shift; warn "$(printf '%b' "$*")"; fi }
+ui_yesno()    { if [ "$UI_MODE" = "tui" ]; then tui_yesno    "$@"; else local _t="$1" m="$2" d="${3:-}"; text_yesno "$(printf '%b' "$m")" "$d"; fi }
+ui_input()    { if [ "$UI_MODE" = "tui" ]; then tui_input    "$@"; else local _t="$1" m="$2" d="${3:-}" ab="${4:-1}"; text_input "$(printf '%b' "$m")" "$d" "$ab"; fi }
+ui_password() { if [ "$UI_MODE" = "tui" ]; then tui_password "$@"; else local _t="$1" m="$2" ab="${3:-1}"; text_password "$(printf '%b' "$m")" "$ab"; fi }
+
+# -----------------------------------------------------------------------------
+# Pre-flight Checks
+# -----------------------------------------------------------------------------
+require_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        die "This installer must be run as root (try: sudo $SCRIPT_NAME)."
+    fi
+}
+
+is_live_session() {
+    if grep -qw 'archisobasedir=' /proc/cmdline 2>/dev/null || [ -d "$LIVE_BOOTMNT" ]; then
+        return 0
+    fi
+    local root_fstype=""
+    root_fstype="$(findmnt -n -o FSTYPE / 2>/dev/null || true)"
+    case "$root_fstype" in
+        overlay|overlayfs|squashfs|erofs|tmpfs) return 0 ;;
+    esac
+    return 1
+}
+
+check_live_env() {
+    detect_live_distro
+    if ! is_live_session; then
+        die "This system appears to be an installed system, not a live ISO session.\nThe installer only runs from the live ISO environment."
+    fi
+    local arch_m
+    arch_m="$(uname -m)"
+    if [ -f "${LIVE_ARCH_DIR}/${arch_m}/airootfs.sfs" ]; then
+        LIVE_IMAGE_PATH="${LIVE_ARCH_DIR}/${arch_m}/airootfs.sfs"
+        LIVE_IMAGE_TYPE="squashfs"
+    elif [ -f "${LIVE_ARCH_DIR}/${arch_m}/airootfs.erofs" ]; then
+        LIVE_IMAGE_PATH="${LIVE_ARCH_DIR}/${arch_m}/airootfs.erofs"
+        LIVE_IMAGE_TYPE="erofs"
+    else
+        die "Live rootfs image (airootfs.sfs or airootfs.erofs) not found under ${LIVE_ARCH_DIR}/${arch_m}.\nThis installer must be run from a live ISO built by archiso-builder."
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# STEP 1: Welcome & Interface Mode
+# -----------------------------------------------------------------------------
+step_welcome() {
+    apply_installer_theme
+    STEP_NUM=1
+    STEP_TOTAL=7
+    STEP_LABEL="[$(step_progress_dots 1 7)] Step 1/7: Welcome"
+    UI_BACK=0
+
+    local arch_str boot_str
+    arch_str="$(uname -m)"
+    boot_str="$(boot_mode_label)"
+
+    if [ -n "$FORCED_UI_MODE" ]; then
+        if [ "$FORCED_UI_MODE" = "tui" ] && ! (have_whiptail || have_dialog); then
+            warn "Neither whiptail nor dialog is installed — falling back to CLI mode."
+            UI_MODE="text"
+        else
+            UI_MODE="$FORCED_UI_MODE"
+        fi
+    elif have_whiptail || have_dialog; then
+        UI_MODE="tui"
+    else
+        UI_MODE="text"
+    fi
+
+    if [ "$UI_MODE" = "tui" ]; then
+        local welcome_body
+        welcome_body="$(cat <<EOF
+Welcome to the ${DISTRO_NAME} Unofficial Offline Installer!
+
+Detected Environment:
+  • Architecture : ${arch_str}
+  • Firmware     : ${boot_str}
+  • Source Image : ${LIVE_IMAGE_PATH} (${LIVE_IMAGE_TYPE})
+
+Wizard Steps:
+  1. Welcome & Interface       5. Disk, FS & Btrfs Snapper
+  2. Language & Locale         6. User Account, Shell & Hostname
+  3. Keyboard Layout           7. Review & Confirm
+  4. Timezone
+
+Nothing is written to disk until you confirm at Step 7.
+EOF
+)"
+        tui_menu "Welcome to ${DISTRO_NAME}" "$welcome_body" "tui" \
+            "tui"  "Start TUI Wizard (interactive dialogs — recommended)" \
+            "text" "Switch to Plain CLI Mode (line-by-line prompts)" \
+            "exit" "Exit Installer"
+        case "$REPLY" in
+            tui)  UI_MODE="tui" ;;
+            text)
+                UI_MODE="text"
+                tput clear 2>/dev/null || printf '\033[2J\033[H'
+                banner "${DISTRO_NAME} Unofficial CLI Installer (${arch_str} · ${boot_str})"
+                info "Switched to plain CLI mode. Nothing is written to disk until Step 7."
+                ;;
+            *)    die "Aborted by user at welcome screen." ;;
+        esac
+    else
+        banner "${DISTRO_NAME} Unofficial CLI Installer (${arch_str} · ${boot_str})"
+        info "Offline installer for ${DISTRO_NAME} (${LIVE_IMAGE_PATH})."
+        info "Supports ext4/btrfs/xfs, openSUSE-style Btrfs snapshots, shell choice, and GRUB."
+        info "Nothing is written to disk until you confirm at Step 7 (Summary)."
+        if have_whiptail || have_dialog; then
+            text_choice "Choose installer interface:" 2 \
+                "TUI Wizard (whiptail/dialog boxes)" \
+                "Plain CLI prompts (current mode)" \
+                "Exit Installer"
+            case "$REPLY" in
+                TUI*)   UI_MODE="tui" ;;
+                Plain*) UI_MODE="text" ;;
+                *)      die "Aborted by user at welcome screen." ;;
+            esac
+        else
+            text_yesno "Start the ${DISTRO_NAME} installation wizard now?" "y" 0
+            [ "$REPLY" = "y" ] || die "Aborted by user at welcome screen."
+        fi
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# STEP 2: Language & Locale
+# -----------------------------------------------------------------------------
+describe_locale_code() {
+    local code="${1%%.*}"
+    case "$code" in
+        en_US) echo "English (United States)" ;;
+        en_GB) echo "English (United Kingdom)" ;;
+        en_AU) echo "English (Australia)" ;;
+        en_CA) echo "English (Canada)" ;;
+        id_ID) echo "Indonesian (Indonesia)" ;;
+        ms_MY) echo "Malay (Malaysia)" ;;
+        de_DE) echo "German (Germany)" ;;
+        fr_FR) echo "French (France)" ;;
+        es_ES) echo "Spanish (Spain)" ;;
+        pt_BR) echo "Portuguese (Brazil)" ;;
+        it_IT) echo "Italian (Italy)" ;;
+        nl_NL) echo "Dutch (Netherlands)" ;;
+        pl_PL) echo "Polish (Poland)" ;;
+        ru_RU) echo "Russian (Russia)" ;;
+        ja_JP) echo "Japanese (Japan)" ;;
+        ko_KR) echo "Korean (South Korea)" ;;
+        zh_CN) echo "Chinese (Simplified, China)" ;;
+        zh_TW) echo "Chinese (Traditional, Taiwan)" ;;
+        *)
+            if [[ "$code" == *_* ]]; then
+                printf '%s (%s, UTF-8)' "${code%_*}" "${code#*_}"
+            else
+                printf '%s (UTF-8)' "$code"
+            fi
+            ;;
+    esac
+}
+
+read_i18n_entries() {
+    local tag
+    while read -r tag _; do
+        [ -n "$tag" ] || continue
+        printf '%s\t%s\n' "$tag" "$(describe_locale_code "$tag")"
+    done < <(awk 'NF>=2 && $2 ~ /UTF-8/ { print $1, $2 }' <<<"$SUPPORTED_LOCALES")
+}
+
+step_locale() {
+    step_begin 2 7 "Language & Locale" "Select your system language and regional UTF-8 locale."
+
+    local map_file
+    map_file="$(mktemp)"
+    read_i18n_entries > "$map_file"
+    local default_locale="${LOCALE:-en_US.UTF-8}"
+
+    if [ "$UI_MODE" = "tui" ]; then
+        local view="common" filter="" filtered=""
+        while :; do
+            local args=() def_item="$default_locale" first_tag=""
+            if [ "$view" = "common" ]; then
+                args+=("__filter__" "🔍 Search / filter all 100 locales...")
+                args+=("__all__"    "🌐 Browse complete A–Z locale list (100 locales)...")
+                local c_tag seen_def=0
+                for c_tag in "${COMMON_LOCALES[@]}"; do
+                    [ -z "$first_tag" ] && first_tag="$c_tag"
+                    [ "$c_tag" = "$default_locale" ] && seen_def=1
+                    args+=("$c_tag" "$(describe_locale_code "$c_tag")")
+                done
+                [ "$seen_def" -eq 0 ] && [ -n "$default_locale" ] && args=("$default_locale" "$(describe_locale_code "$default_locale")" "${args[@]}")
+            else
+                if [ -z "$filter" ]; then
+                    filtered="$(cat "$map_file")"
+                    args+=("__common__" "← Back to common locales list")
+                    args+=("__filter__" "🔍 Filter locales...")
+                else
+                    filtered="$(grep -Fi -- "$filter" "$map_file" || true)"
+                    if [ -z "$filtered" ]; then
+                        ui_warn "No Match" "No locales matched '${filter}'. Returning to common locales."
+                        filter=""; view="common"; continue
+                    fi
+                    args+=("__common__" "← Clear filter ('${filter}')")
+                    args+=("__all__"    "🌐 Show all 100 locales")
+                fi
+                local tag pretty
+                while IFS=$'\t' read -r tag pretty; do
+                    [ -z "$tag" ] && continue
+                    [ -z "$first_tag" ] && first_tag="$tag"
+                    args+=("$tag" "$pretty")
+                done <<< "$filtered"
+                printf '%s\n' "$filtered" | grep -q "^${default_locale}	" || def_item="$first_tag"
+            fi
+
+            tui_menu "Language & Locale" "Select your system language and UTF-8 locale:" "$def_item" "${args[@]}"
+            if [ "$UI_BACK" -eq 1 ]; then rm -f "$map_file"; return 0; fi
+            case "$REPLY" in
+                __filter__)
+                    tui_input "Search Locales" "Enter language, country, or locale code (e.g. id_ID, de_DE):" "" 1
+                    [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; continue; }
+                    filter="$REPLY"; view="filtered"
+                    ;;
+                __all__)    filter=""; view="all" ;;
+                __common__) filter=""; view="common" ;;
+                *)          LANG_CHOICE="$REPLY"; break ;;
+            esac
+        done
+    else
+        local filter="" show_all=0
+        while :; do
+            local lines=() display_labels=() def_idx=1 idx=1
+            if [ -z "$filter" ] && [ "$show_all" -eq 0 ]; then
+                local c_tag
+                if ! printf '%s\n' "${COMMON_LOCALES[@]}" | grep -qxF "$default_locale"; then
+                    lines+=("$default_locale")
+                    display_labels+=("$(printf '%-13s %s' "$default_locale" "$(describe_locale_code "$default_locale")")")
+                    def_idx=1; idx=2
+                fi
+                for c_tag in "${COMMON_LOCALES[@]}"; do
+                    lines+=("$c_tag")
+                    display_labels+=("$(printf '%-13s %s' "$c_tag" "$(describe_locale_code "$c_tag")")")
+                    [ "$c_tag" = "$default_locale" ] && def_idx="$idx"
+                    idx=$((idx + 1))
+                done
+                printf '\n  %sCommon UTF-8 Locales%s %s(or type a search term, or "all"):%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+                print_columns "$def_idx" 38 "${display_labels[@]}"
+            else
+                local filtered=""
+                if [ -n "$filter" ]; then
+                    filtered="$(grep -Fi -- "$filter" "$map_file" || true)"
+                    [ -z "$filtered" ] && { warn "No locales matched '$filter'."; filter=""; show_all=0; continue; }
+                else
+                    filtered="$(cat "$map_file")"
+                fi
+                local tag pretty
+                while IFS=$'\t' read -r tag pretty; do
+                    [ -z "$tag" ] && continue
+                    lines+=("$tag")
+                    display_labels+=("$(printf '%-12s %s' "$tag" "$pretty")")
+                    [ "$tag" = "$default_locale" ] && def_idx="$idx"
+                    idx=$((idx + 1))
+                done <<< "$filtered"
+                print_columns "$def_idx" 38 "${display_labels[@]}"
+            fi
+            printf '\n'
+            text_input "Locale (#, code, 'all', 'common', or search text)" "$def_idx"
+            if [ "$UI_BACK" -eq 1 ]; then rm -f "$map_file"; return 0; fi
+            if [ "${REPLY,,}" = "all" ]; then filter=""; show_all=1; continue
+            elif [ "${REPLY,,}" = "common" ]; then filter=""; show_all=0; continue
+            elif [[ "$REPLY" =~ ^[0-9]+$ ]] && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "${#lines[@]}" ]; then
+                LANG_CHOICE="${lines[$((REPLY-1))]}"; break
+            elif awk -F'\t' '{print $1}' "$map_file" | grep -qxF "$REPLY"; then
+                LANG_CHOICE="$REPLY"; break
+            elif awk -F'\t' '{print $1}' "$map_file" | grep -qxF "${REPLY}.UTF-8"; then
+                LANG_CHOICE="${REPLY}.UTF-8"; break
+            else
+                filter="$REPLY"; show_all=0
+            fi
+        done
+    fi
+    rm -f "$map_file"
+
+    LOCALE="$LANG_CHOICE"
+    COUNTRY="${LOCALE#*_}"
+    COUNTRY="${COUNTRY%.*}"
+    step_done "Locale: $LOCALE"
+}
+
+# -----------------------------------------------------------------------------
+# STEP 3: Keyboard Layout
+# -----------------------------------------------------------------------------
+read_xkb_layouts() {
+    cat <<'EOF'
+us	English (US)
+gb	English (UK)
+de	German
+ch	German (Switzerland)
+fr	French
+ch:fr	French (Switzerland)
+it	Italian
+es	Spanish
+latam	Spanish (Latin America)
+pt	Portuguese
+br	Portuguese (Brazil)
+nl	Dutch
+ru	Russian
+ua	Ukrainian
+pl	Polish
+cz	Czech
+sk	Slovak
+ro	Romanian
+hu	Hungarian
+gr	Greek
+tr	Turkish
+se	Swedish
+dk	Danish
+no	Norwegian
+fi	Finnish
+is	Icelandic
+jp	Japanese
+kr	Korean
+cn	Chinese (Simplified)
+tw	Chinese (Traditional)
+ara	Arabic
+il	Hebrew
+in	Indian / Devanagari
+th	Thai
+vn	Vietnamese
+id	Indonesian
+EOF
+}
+
+suggest_keyboard_for_locale() {
+    if [ -n "$KEYBOARD_LAYOUT" ] && [ "$KEYBOARD_LAYOUT" != "us" ]; then
+        printf '%s' "${KEYBOARD_LAYOUT}${KEYBOARD_VARIANT:+:$KEYBOARD_VARIANT}"
+        return 0
+    fi
+    case "${LOCALE%%.*}" in
+        en_GB) echo "gb" ;;
+        de_CH) echo "ch" ;;
+        de_*)  echo "de" ;;
+        fr_CH) echo "ch:fr" ;;
+        fr_*)  echo "fr" ;;
+        it_*)  echo "it" ;;
+        es_ES) echo "es" ;;
+        es_*)  echo "latam" ;;
+        pt_BR) echo "br" ;;
+        pt_*)  echo "pt" ;;
+        nl_*)  echo "nl" ;;
+        ru_*)  echo "ru" ;;
+        uk_*)  echo "ua" ;;
+        pl_*)  echo "pl" ;;
+        cs_*)  echo "cz" ;;
+        sk_*)  echo "sk" ;;
+        ro_*)  echo "ro" ;;
+        hu_*)  echo "hu" ;;
+        el_*)  echo "gr" ;;
+        tr_*)  echo "tr" ;;
+        sv_*)  echo "se" ;;
+        da_*)  echo "dk" ;;
+        nb_*|nn_*) echo "no" ;;
+        fi_*)  echo "fi" ;;
+        is_*)  echo "is" ;;
+        ja_*)  echo "jp" ;;
+        ko_*)  echo "kr" ;;
+        zh_TW|zh_HK) echo "tw" ;;
+        zh_*)  echo "cn" ;;
+        ar_*)  echo "ara" ;;
+        he_*)  echo "il" ;;
+        hi_*)  echo "in" ;;
+        th_*)  echo "th" ;;
+        vi_*)  echo "vn" ;;
+        *)     echo "us" ;;
+    esac
+}
+
+step_keyboard() {
+    local default_layout
+    default_layout="$(suggest_keyboard_for_locale)"
+    step_begin 3 7 "Keyboard Layout" "Select your console keymap & XKB layout (default: '${default_layout}')."
+
+    local raw_kb=""
+    if [ "$UI_MODE" = "tui" ]; then
+        local args=() tag pretty
+        while IFS=$'\t' read -r tag pretty; do
+            [ -z "$tag" ] && continue
+            args+=("$tag" "$pretty")
+        done < <(read_xkb_layouts)
+        args+=("__custom__" "⌨ Custom layout or layout:variant (e.g. us:intl)...")
+        tui_menu "Keyboard Layout" "Select your keyboard layout:" "$default_layout" "${args[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        if [ "$REPLY" = "__custom__" ]; then
+            tui_input "Custom Keyboard Layout" "Enter layout code (optionally layout:variant):" "$default_layout" 1
+            [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; step_keyboard; return 0; }
+            raw_kb="$REPLY"
+        else
+            raw_kb="$REPLY"
+        fi
+    else
+        local lines=() labels=() tag pretty def_idx=1 idx=1
+        while IFS=$'\t' read -r tag pretty; do
+            [ -z "$tag" ] && continue
+            lines+=("$tag")
+            labels+=("$(printf '%-6s %s' "$tag" "$pretty")")
+            [ "$tag" = "$default_layout" ] && def_idx="$idx"
+            idx=$((idx + 1))
+        done < <(read_xkb_layouts)
+        printf '\n'
+        print_columns "$def_idx" 36 "${labels[@]}"
+        printf '\n'
+        text_input "Keyboard (# or layout code like us, de, us:intl)" "$def_idx"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        if [[ "$REPLY" =~ ^[0-9]+$ ]] && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "${#lines[@]}" ]; then
+            raw_kb="${lines[$((REPLY-1))]}"
+        else
+            raw_kb="$REPLY"
+        fi
+    fi
+
+    if [[ "$raw_kb" == *:* ]]; then
+        KEYBOARD_LAYOUT="${raw_kb%%:*}"
+        KEYBOARD_VARIANT="${raw_kb#*:}"
+    else
+        KEYBOARD_LAYOUT="$raw_kb"
+        KEYBOARD_VARIANT=""
+    fi
+    step_done "Keyboard layout: $KEYBOARD_LAYOUT${KEYBOARD_VARIANT:+ (variant: $KEYBOARD_VARIANT)}"
+}
+
+# -----------------------------------------------------------------------------
+# STEP 4: Timezone
+# -----------------------------------------------------------------------------
+read_timezones() {
+    cat <<'EOF'
+Africa/Cairo
+Africa/Johannesburg
+Africa/Lagos
+Africa/Nairobi
+America/Anchorage
+America/Argentina/Buenos_Aires
+America/Bogota
+America/Chicago
+America/Denver
+America/Halifax
+America/Los_Angeles
+America/Mexico_City
+America/New_York
+America/Phoenix
+America/Sao_Paulo
+America/Toronto
+Asia/Bangkok
+Asia/Dubai
+Asia/Hong_Kong
+Asia/Jakarta
+Asia/Jayapura
+Asia/Karachi
+Asia/Kolkata
+Asia/Kuala_Lumpur
+Asia/Makassar
+Asia/Manila
+Asia/Riyadh
+Asia/Seoul
+Asia/Shanghai
+Asia/Singapore
+Asia/Taipei
+Asia/Tehran
+Asia/Tokyo
+Atlantic/Azores
+Atlantic/Reykjavik
+Australia/Adelaide
+Australia/Brisbane
+Australia/Melbourne
+Australia/Perth
+Australia/Sydney
+Europe/Amsterdam
+Europe/Athens
+Europe/Berlin
+Europe/Brussels
+Europe/Budapest
+Europe/Dublin
+Europe/Helsinki
+Europe/Istanbul
+Europe/Kyiv
+Europe/Lisbon
+Europe/London
+Europe/Madrid
+Europe/Moscow
+Europe/Oslo
+Europe/Paris
+Europe/Prague
+Europe/Rome
+Europe/Stockholm
+Europe/Vienna
+Europe/Warsaw
+Europe/Zurich
+Pacific/Auckland
+Pacific/Honolulu
+UTC
+EOF
+}
+
+describe_timezone() {
+    local tz="$1"
+    if [ "$tz" = "UTC" ]; then echo "Coordinated Universal Time (UTC)"
+    elif [[ "$tz" == */*/* ]]; then local reg="${tz%%/*}" rest="${tz#*/}"; echo "${reg} — ${rest//_/ }"
+    elif [[ "$tz" == */* ]]; then local reg="${tz%%/*}" city="${tz#*/}"; echo "${reg} — ${city//_/ }"
+    else echo "$tz"
+    fi
+}
+
+detect_default_timezone() {
+    [ -n "$TIMEZONE" ] && [ -e "/usr/share/zoneinfo/$TIMEZONE" ] && { echo "$TIMEZONE"; return 0; }
+    local current_tz=""
+    [ -L /etc/localtime ] && {
+        local lt; lt="$(readlink -f /etc/localtime 2>/dev/null || true)"
+        [[ "$lt" == /usr/share/zoneinfo/* ]] && current_tz="${lt#/usr/share/zoneinfo/}"
+    }
+    [ "$current_tz" = "Etc/UTC" ] && current_tz="UTC"
+    if [ -n "$current_tz" ] && [ -e "/usr/share/zoneinfo/$current_tz" ] && [ "$current_tz" != "UTC" ]; then
+        echo "$current_tz"; return 0
+    fi
+    case "${COUNTRY:-US}" in
+        ID) echo "Asia/Jakarta" ;;
+        MY) echo "Asia/Kuala_Lumpur" ;;
+        SG) echo "Asia/Singapore" ;;
+        JP) echo "Asia/Tokyo" ;;
+        DE|AT) echo "Europe/Berlin" ;;
+        GB|IE) echo "Europe/London" ;;
+        FR) echo "Europe/Paris" ;;
+        *)  echo "America/New_York" ;;
+    esac
+}
+
+step_timezone() {
+    step_begin 4 7 "Timezone" "Select your geographic region and timezone."
+
+    if [ "$USE_NTP" -eq 1 ] && [ "$NTP_CHECKED" -eq 0 ] && command -v timedatectl >/dev/null 2>&1; then
+        NTP_CHECKED=1
+        timeout 2 getent ahosts 2.pool.ntp.org >/dev/null 2>&1 && timedatectl set-ntp true >/dev/null 2>&1 || true
+    fi
+
+    local guess_default
+    guess_default="$(detect_default_timezone)"
+
+    if [ "$UI_MODE" = "tui" ]; then
+        while :; do
+            tui_menu "Timezone Region" "Select recommended timezone or a geographic region:" "__keep__" \
+                "__keep__"  "✓ Use ${guess_default} ($(describe_timezone "$guess_default"))" \
+                "America"   "Americas" \
+                "Europe"    "Europe & UK" \
+                "Asia"      "Asia & Middle East" \
+                "Africa"    "Africa" \
+                "Australia" "Australia & Pacific" \
+                "UTC"       "UTC" \
+                "__custom__" "🔍 Enter custom IANA timezone..."
+            [ "$UI_BACK" -eq 1 ] && return 0
+            case "$REPLY" in
+                __keep__) TIMEZONE="$guess_default"; break ;;
+                UTC)      TIMEZONE="UTC"; break ;;
+                __custom__)
+                    tui_input "Custom Timezone" "Enter IANA timezone (e.g. Asia/Jakarta):" "$guess_default" 1
+                    [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; continue; }
+                    TIMEZONE="$REPLY"; break
+                    ;;
+                *)
+                    local region="$REPLY" city_args=() tz first_tz="" def_tz=""
+                    while IFS= read -r tz; do
+                        [ -z "$tz" ] && continue
+                        if [ "$region" = "Australia" ]; then
+                            [[ "$tz" == Australia/* || "$tz" == Pacific/* ]] || continue
+                        else
+                            [[ "$tz" == "${region}/"* ]] || continue
+                        fi
+                        [ -z "$first_tz" ] && first_tz="$tz"
+                        [ "$tz" = "$guess_default" ] && def_tz="$tz"
+                        city_args+=("$tz" "$(describe_timezone "$tz")")
+                    done < <(read_timezones)
+                    [ -z "$def_tz" ] && def_tz="$first_tz"
+                    tui_menu "Timezone (${region})" "Select city:" "$def_tz" "${city_args[@]}"
+                    [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; continue; }
+                    TIMEZONE="$REPLY"; break
+                    ;;
+            esac
+        done
+    else
+        while :; do
+            printf '\n  %s%s  1) Use %s [default]%s\n' "$C_GREEN$C_BOLD" "$SYM_PTR" "$guess_default" "$C_RESET"
+            printf '     2) Americas   3) Europe   4) Asia   5) Africa   6) Australia/Pacific   7) UTC\n\n'
+            text_input "Choice (1-7, or type IANA timezone like Asia/Jakarta)" "1"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            local region_prefix=""
+            case "$REPLY" in
+                1) TIMEZONE="$guess_default"; break ;;
+                2) region_prefix="America" ;;
+                3) region_prefix="Europe" ;;
+                4) region_prefix="Asia" ;;
+                5) region_prefix="Africa" ;;
+                6) region_prefix="Australia|Pacific" ;;
+                7|UTC|utc) TIMEZONE="UTC"; break ;;
+                *)
+                    if [ -e "/usr/share/zoneinfo/$REPLY" ]; then TIMEZONE="$REPLY"; break; fi
+                    local match_tz=""
+                    match_tz="$(read_timezones | grep -Fi -- "$REPLY" | head -n1 || true)"
+                    if [ -n "$match_tz" ]; then TIMEZONE="$match_tz"; break; fi
+                    warn "Unknown timezone '$REPLY'."
+                    continue
+                    ;;
+            esac
+            local z_lines=() tz z_def=1 z_idx=1
+            while IFS= read -r tz; do
+                [ -z "$tz" ] && continue
+                if [[ "$tz" =~ ^(${region_prefix})/ ]]; then
+                    z_lines+=("$tz")
+                    [ "$tz" = "$guess_default" ] && z_def="$z_idx"
+                    z_idx=$((z_idx + 1))
+                fi
+            done < <(read_timezones)
+            printf '\n'; print_columns "$z_def" 36 "${z_lines[@]}"; printf '\n'
+            text_input "Select city (#)" "$z_def"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            if [[ "$REPLY" =~ ^[0-9]+$ ]] && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "${#z_lines[@]}" ]; then
+                TIMEZONE="${z_lines[$((REPLY-1))]}"; break
+            fi
+        done
+    fi
+
+    [ -n "$TIMEZONE" ] && [ -e "/usr/share/zoneinfo/$TIMEZONE" ] || TIMEZONE="UTC"
+    step_done "Timezone: $TIMEZONE"
+}
+
+# -----------------------------------------------------------------------------
+# STEP 5: Disk, Filesystem & openSUSE-style Btrfs Snapper Option
+# -----------------------------------------------------------------------------
+list_block_devices() {
+    lsblk -bdno NAME,SIZE,TYPE,MODEL 2>/dev/null | awk '
+        $3 == "disk" && $1 !~ /^(loop|ram|zram|dm-|fd|sr)/ && $1 !~ /^mmcblk[0-9]+(boot[0-9]+|rpmb)$/ {
+            model = ""
+            for (i = 4; i <= NF; i++) model = (model == "" ? $i : model " " $i)
+            if (model == "") model = "Disk"
+            printf "/dev/%s\t%s\t%s\n", $1, $2, model
+        }
+    '
+}
+
+available_root_filesystems() {
+    local fs
+    for fs in ext4 btrfs xfs f2fs ext3 ext2 jfs; do
+        command -v "mkfs.${fs}" >/dev/null 2>&1 && printf '%s\n' "$fs"
+    done
+}
+
+describe_root_filesystem() {
+    case "$1" in
+        ext4)  echo "Standard Linux journaling filesystem (recommended)" ;;
+        btrfs) echo "Copy-on-write FS (supports openSUSE-style @/@home + Snapper)" ;;
+        xfs)   echo "High-performance 64-bit journaling filesystem" ;;
+        f2fs)  echo "Flash-Friendly File System (SSD/NVMe/flash)" ;;
+        *)     echo "$1 filesystem" ;;
+    esac
+}
+
+choose_root_filesystem() {
+    local allow_keep="$1" existing_fs="${2:-}"
+    local -a fs_list=()
+    mapfile -t fs_list < <(available_root_filesystems)
+    [ "${#fs_list[@]}" -ge 1 ] || die "No mkfs.* root filesystem tools found."
+
+    if [ "$UI_MODE" = "tui" ]; then
+        local args=() fs
+        for fs in "${fs_list[@]}"; do
+            args+=("format_${fs}" "$(printf '%-5s — %s' "$fs" "$(describe_root_filesystem "$fs")")")
+        done
+        [ "$allow_keep" -eq 1 ] && [ -n "$existing_fs" ] && args+=("keep" "Keep existing ${existing_fs} filesystem")
+        tui_menu "Root (/) Filesystem" "Choose root filesystem:" "format_${ROOT_FSTYPE:-${fs_list[0]}}" "${args[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+    else
+        local tags=() choices=() fs
+        for fs in "${fs_list[@]}"; do
+            tags+=("format_${fs}")
+            choices+=("$(printf '%-5s — %s' "$fs" "$(describe_root_filesystem "$fs")")")
+        done
+        [ "$allow_keep" -eq 1 ] && [ -n "$existing_fs" ] && { tags+=("keep"); choices+=("keep — Keep existing ${existing_fs}"); }
+        text_choice "Choose root (/) filesystem:" 1 "${choices[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        local idx
+        for (( idx=0; idx<${#choices[@]}; idx++ )); do
+            [ "${choices[$idx]}" = "$REPLY" ] && { REPLY="${tags[$idx]}"; break; }
+        done
+    fi
+
+    if [ "$REPLY" = "keep" ] && [ -n "$existing_fs" ]; then
+        FORMAT_ROOT=0; ROOT_FSTYPE="$existing_fs"; BTRFS_OPENSUSE_LAYOUT=0
+    else
+        FORMAT_ROOT=1; ROOT_FSTYPE="${REPLY#format_}"; BTRFS_OPENSUSE_LAYOUT=0
+        if [ "$ROOT_FSTYPE" = "btrfs" ]; then
+            ui_yesno "openSUSE-Style Btrfs Subvolumes & Snapper" \
+                "Enable openSUSE-style Btrfs subvolumes (@, @home, @snapshots, @var_log, @var_cache) with Snapper & GRUB bootable snapshots?\n\nRecommended if you want automatic pacman pre/post snapshots and GRUB rollback!" \
+                "y"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            [ "$REPLY" = "y" ] && BTRFS_OPENSUSE_LAYOUT=1 || BTRFS_OPENSUSE_LAYOUT=0
+        fi
+    fi
+}
+
+describe_partition() {
+    local part="$1" psize pfs plabel
+    psize="$(lsblk -dno SIZE "$part" 2>/dev/null | tr -d '[:space:]' || true)"
+    pfs="$(blkid -s TYPE -o value "$part" 2>/dev/null || true)"
+    plabel="$(blkid -s LABEL -o value "$part" 2>/dev/null || true)"
+    printf '%s — %s%s' "${psize:-?}" "${pfs:-unformatted}" "${plabel:+ [$plabel]}"
+}
+
+pick_partition_menu() {
+    local title="$1" prompt="$2" default_tag="$3" include_none="$4" none_desc="$5"
+    shift 5
+    local -a cands=("$@")
+    if [ "$UI_MODE" = "tui" ]; then
+        local args=() p
+        for p in "${cands[@]}"; do args+=("$p" "$(describe_partition "$p")"); done
+        [ "$include_none" -eq 1 ] && args+=("__none__" "$none_desc")
+        [ -n "$default_tag" ] || default_tag="${args[0]}"
+        tui_menu "$title" "$prompt" "$default_tag" "${args[@]}"
+    else
+        local tags=() descs=() p idx=1 def_idx=1
+        for p in "${cands[@]}"; do tags+=("$p"); descs+=("$(describe_partition "$p")"); done
+        [ "$include_none" -eq 1 ] && { tags+=("__none__"); descs+=("$none_desc"); }
+        printf '%s%s%s\n' "$C_BOLD" "$prompt" "$C_RESET"
+        local i
+        for (( i=0; i<${#tags[@]}; i++ )); do
+            [ "${tags[$i]}" = "$default_tag" ] && def_idx=$((i+1))
+            printf '  %2d) %-18s (%s)\n' "$idx" "${tags[$i]}" "${descs[$i]}"
+            idx=$((idx+1))
+        done
+        while :; do
+            text_input "Choose partition by number" "$def_idx"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            if [[ "$REPLY" =~ ^[0-9]+$ ]] && [ "$REPLY" -ge 1 ] && [ "$REPLY" -le "${#tags[@]}" ]; then
+                REPLY="${tags[$((REPLY-1))]}"; return 0
+            fi
+            warn "Invalid partition selection."
+        done
+    fi
+}
+
+configure_manual_partitions() {
+    local dev="$1" launch_cfdisk="y"
+    ui_yesno "Partition editor (cfdisk)" "Open cfdisk on $dev to create or edit partitions?" "y"
+    [ "$UI_BACK" -eq 1 ] && return 0
+    launch_cfdisk="$REPLY"
+    if [ "$launch_cfdisk" = "y" ]; then
+        command -v cfdisk >/dev/null 2>&1 || die "cfdisk is not installed."
+        cfdisk "$dev" || true
+        [ "$UI_MODE" = "tui" ] && { tput clear 2>/dev/null || printf '\033[2J\033[H'; }
+        partprobe "$dev" >/dev/null 2>&1 || true
+        sleep 1
+        udevadm settle >/dev/null 2>&1 || true
+    fi
+
+    local parts=()
+    mapfile -t parts < <(lsblk -lnpo NAME,TYPE "$dev" 2>/dev/null | awk '$2 == "part" { print $1 }')
+    [ "${#parts[@]}" -ge 1 ] || die "No partitions found on $dev."
+
+    local default_root="" p cur_fs=""
+    for p in "${parts[@]}"; do
+        cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
+        [[ "$cur_fs" =~ ^(ext4|btrfs|xfs|f2fs|ext3|ext2|jfs)$ ]] && { default_root="$p"; break; }
+    done
+    pick_partition_menu "Root partition (/)" "Select the root (/) partition:" "$default_root" 0 "" "${parts[@]}"
+    [ "$UI_BACK" -eq 1 ] && return 0
+    ROOT_PART="$REPLY"
+
+    cur_fs="$(blkid -s TYPE -o value "$ROOT_PART" 2>/dev/null || true)"
+    if [[ "$cur_fs" =~ ^(ext4|btrfs|xfs|f2fs|ext3|ext2|jfs)$ ]]; then
+        choose_root_filesystem 1 "$cur_fs"
+    else
+        choose_root_filesystem 0 ""
+    fi
+    [ "$UI_BACK" -eq 1 ] && return 0
+
+    local remaining_for_efi=() default_efi="" allow_no_efi=0
+    [ ! -d /sys/firmware/efi ] && allow_no_efi=1
+    for p in "${parts[@]}"; do
+        [ "$p" = "$ROOT_PART" ] && continue
+        remaining_for_efi+=("$p")
+        if [ -z "$default_efi" ]; then
+            cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
+            [ "$cur_fs" = "vfat" ] && default_efi="$p"
+        fi
+    done
+
+    EFI_PART=""; FORMAT_EFI=0
+    if [ "${#remaining_for_efi[@]}" -eq 0 ]; then
+        [ "$allow_no_efi" -eq 0 ] && die "UEFI installation requires a separate EFI System Partition (/boot/efi)."
+    else
+        pick_partition_menu "EFI partition (/boot/efi)" "Select the EFI System Partition:" "${default_efi:-${remaining_for_efi[0]}}" "$allow_no_efi" "Skip (legacy BIOS-only)" "${remaining_for_efi[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        if [ "$REPLY" != "__none__" ]; then
+            EFI_PART="$REPLY"
+            cur_fs="$(blkid -s TYPE -o value "$EFI_PART" 2>/dev/null || true)"
+            if [ "$cur_fs" = "vfat" ]; then
+                ui_yesno "Format EFI partition" "$EFI_PART is already FAT32. Format it (No keeps existing dual-boot files)?" "n"
+                [ "$UI_BACK" -eq 1 ] && return 0
+                [ "$REPLY" = "y" ] && FORMAT_EFI=1 || FORMAT_EFI=0
+            else
+                FORMAT_EFI=1
+            fi
+        fi
+    fi
+
+    local remaining_for_swap=() default_swap="__none__"
+    for p in "${parts[@]}"; do
+        [ "$p" = "$ROOT_PART" ] && continue
+        [ -n "$EFI_PART" ] && [ "$p" = "$EFI_PART" ] && continue
+        remaining_for_swap+=("$p")
+        cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
+        [ "$cur_fs" = "swap" ] && default_swap="$p"
+    done
+    SWAP_PART=""; FORMAT_SWAP=0
+    if [ "${#remaining_for_swap[@]}" -gt 0 ]; then
+        pick_partition_menu "Swap partition (optional)" "Select optional swap partition (or None):" "$default_swap" 1 "None" "${remaining_for_swap[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        if [ "$REPLY" != "__none__" ]; then
+            SWAP_PART="$REPLY"
+            cur_fs="$(blkid -s TYPE -o value "$SWAP_PART" 2>/dev/null || true)"
+            [ "$cur_fs" = "swap" ] && FORMAT_SWAP=0 || FORMAT_SWAP=1
+        fi
+    fi
+}
+
+step_disk() {
+    step_begin 5 7 "Installation Type & Disk" "Choose storage drive, partitioning mode, and filesystem."
+
+    local devmap
+    devmap="$(mktemp)"
+    list_block_devices > "$devmap"
+    if [ ! -s "$devmap" ]; then rm -f "$devmap"; die "No candidate block devices found."; fi
+
+    local -a d_devs=() d_descs=() d_menu_args=()
+    local dev size model def_disk_idx=1 idx=1
+    while IFS=$'\t' read -r dev size model; do
+        [ -z "$dev" ] && continue
+        local human pttype
+        human="$(numfmt --to=iec --suffix=B "$size" 2>/dev/null || echo "$size")"
+        pttype="$(blkid -s PTTYPE -o value "$dev" 2>/dev/null || echo "unpartitioned")"
+        local desc="${human}  —  ${model} (${pttype})"
+        d_devs+=("$dev"); d_descs+=("$desc"); d_menu_args+=("$dev" "$desc")
+        [ "$dev" = "$DISK_TARGET" ] && def_disk_idx="$idx"
+        idx=$((idx + 1))
+    done < "$devmap"
+    rm -f "$devmap"
+
+    if [ "$UI_MODE" = "tui" ]; then
+        tui_menu "Select Target Disk" "Choose target drive:" "${DISK_TARGET:-${d_devs[0]}}" "${d_menu_args[@]}"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        DISK_TARGET="$REPLY"
+    else
+        local i
+        for (( i=0; i<${#d_devs[@]}; i++ )); do
+            printf '  %2d) %-14s  %s\n' "$((i + 1))" "${d_devs[$i]}" "${d_descs[$i]}"
+        done
+        text_input "Select target disk (1-${#d_devs[@]})" "$def_disk_idx"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        DISK_TARGET="${d_devs[$((REPLY-1))]}"
+    fi
+
+    local j
+    for (( j=0; j<${#d_devs[@]}; j++ )); do
+        [ "${d_devs[$j]}" = "$DISK_TARGET" ] && DISK_TARGET_DESC="${d_descs[$j]}"
+    done
+
+    if [ "$UI_MODE" = "tui" ]; then
+        tui_menu "Partitioning Mode (${DISK_TARGET})" "How would you like to partition ${DISK_TARGET}?" "${DISK_MODE:-erase}" \
+            "erase"  "Automatic — Erase disk & create GPT layout (recommended)" \
+            "manual" "Manual — Open cfdisk & assign partitions"
+        [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; step_disk; return 0; }
+        DISK_MODE="$REPLY"
+    else
+        text_choice "Partitioning mode for ${DISK_TARGET}:" 1 \
+            "Automatic — Erase disk & create GPT layout" \
+            "Manual — Open cfdisk & assign partitions"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        case "$REPLY" in Automatic*) DISK_MODE="erase" ;; *) DISK_MODE="manual" ;; esac
+    fi
+
+    if [ "$DISK_MODE" = "erase" ]; then
+        choose_root_filesystem 0 ""
+        [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; step_disk; return 0; }
+        FORMAT_ROOT=1; FORMAT_EFI=1; FORMAT_SWAP=1; EFI_PART=""; ROOT_PART=""; SWAP_PART=""
+    else
+        configure_manual_partitions "$DISK_TARGET"
+        [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; step_disk; return 0; }
+    fi
+    step_done "Target disk: $DISK_TARGET ($DISK_MODE, fs=$ROOT_FSTYPE)"
+}
+
+# -----------------------------------------------------------------------------
+# STEP 6: User Account, Hostname & Login Shell Picker
+# -----------------------------------------------------------------------------
+validate_username() {
+    local u="$1"
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1
+    case "$u" in root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|nobody|systemd-*|dbus) return 1 ;; esac
+    return 0
+}
+
+derive_username_from_fullname() {
+    local fn="$1" first=""
+    first="$(printf '%s' "$fn" | awk '{print tolower($1)}' | tr -cd 'a-z0-9_-')"
+    if [ -n "$first" ] && validate_username "$first"; then echo "$first"; else echo "arch"; fi
+}
+
+step_user() {
+    step_begin 6 7 "User Account, Shell & Hostname" "Create your primary wheel/sudo user and choose login shell."
+
+    ui_input "Full Name (Optional)" "Enter your full name (or leave blank)" "$FULLNAME"
+    [ "$UI_BACK" -eq 1 ] && return 0
+    FULLNAME="$REPLY"
+
+    local def_user="${USERNAME:-$(derive_username_from_fullname "$FULLNAME")}"
+    while :; do
+        ui_input "Username" "Enter login username (lowercase)" "$def_user"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        USERNAME="$REPLY"
+        validate_username "$USERNAME" && break
+        ui_warn "Invalid Username" "Use lowercase letters, digits, '_' or '-' (not root)."
+    done
+
+    local def_host="${HOSTNAME:-archlinux}"
+    [ "$DISTRO_ID" = "cachyos" ] && [ -z "$HOSTNAME" ] && def_host="cachyos"
+    while :; do
+        ui_input "Computer Hostname" "Enter hostname" "$def_host"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        HOSTNAME="$REPLY"
+        [[ "$HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] && break
+        ui_warn "Invalid Hostname" "Use letters, digits, and hyphens."
+    done
+
+    # Shell picker (bash / zsh / fish)
+    local -a shell_opts=("/bin/bash" "GNU Bash (standard)")
+    local -a shell_choices=("/bin/bash")
+    [ -x /usr/bin/zsh ]  && { shell_opts+=("/usr/bin/zsh" "Zsh (with grml-zsh-config)"); shell_choices+=("/usr/bin/zsh"); }
+    [ -x /usr/bin/fish ] && { shell_opts+=("/usr/bin/fish" "Fish friendly interactive shell"); shell_choices+=("/usr/bin/fish"); }
+    if [ "${#shell_opts[@]}" -gt 2 ]; then
+        if [ "$UI_MODE" = "tui" ]; then
+            tui_menu "Login Shell" "Choose default login shell for '${USERNAME}':" "$USER_SHELL" "${shell_opts[@]}"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            USER_SHELL="$REPLY"
+        else
+            text_choice "Choose login shell for '${USERNAME}':" 1 "${shell_choices[@]}"
+            [ "$UI_BACK" -eq 1 ] && return 0
+            USER_SHELL="$REPLY"
+        fi
+    else
+        USER_SHELL="/bin/bash"
+    fi
+
+    while :; do
+        ui_password "Password for ${USERNAME}" "Enter password for '${USERNAME}' (min 8 characters)"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        local p1="$REPLY"
+        if [ "${#p1}" -lt 8 ]; then
+            ui_warn "Password Too Short" "Password must be at least 8 characters."
+            continue
+        fi
+        ui_password "Confirm Password" "Re-enter password for '${USERNAME}'"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        if [ "$REPLY" = "$p1" ]; then PASSWORD="$p1"; break; fi
+        ui_warn "Password Mismatch" "Passwords did not match."
+    done
+
+    step_done "Account: ${USERNAME}@${HOSTNAME} (shell: ${USER_SHELL})"
+}
+
+# -----------------------------------------------------------------------------
+# STEP 7: Review & Confirm
+# -----------------------------------------------------------------------------
+format_summary_text() {
+    local btrfs_note=""
+    [ "$ROOT_FSTYPE" = "btrfs" ] && [ "$BTRFS_OPENSUSE_LAYOUT" -eq 1 ] && btrfs_note=" [openSUSE @/@home/@snapshots + Snapper]"
+    cat <<EOF
+  System        : ${DISTRO_NAME} ($(uname -m) · $(boot_mode_label))
+  Language      : ${LOCALE}
+  Keyboard      : ${KEYBOARD_LAYOUT}${KEYBOARD_VARIANT:+ (${KEYBOARD_VARIANT})}
+  Timezone      : ${TIMEZONE}
+  Storage       : ${DISK_TARGET}${DISK_TARGET_DESC:+ (${DISK_TARGET_DESC})} [${DISK_MODE}, root=${ROOT_FSTYPE}${btrfs_note}]
+  Account       : ${FULLNAME:-"(none)"} [${USERNAME}] (wheel sudo, shell=${USER_SHELL})
+  Hostname      : ${HOSTNAME}
+EOF
+}
+
+step_summary() {
+    SUMMARY_JUMP_STEP=0
+    step_begin 7 7 "Review & Ready to Install" "Review your settings. You can edit any step before writing to disk."
+    local summary_body
+    summary_body="$(format_summary_text)"
+
+    if [ "$UI_MODE" = "tui" ]; then
+        tui_menu "Review Installation Settings" "$summary_body" "install" \
+            "install"       "▶ Install ${DISTRO_NAME} onto ${DISK_TARGET} Now" \
+            "edit_locale"   "✎ Edit Step 2 — Language & Locale (${LOCALE})" \
+            "edit_keyboard" "✎ Edit Step 3 — Keyboard (${KEYBOARD_LAYOUT})" \
+            "edit_timezone" "✎ Edit Step 4 — Timezone (${TIMEZONE})" \
+            "edit_disk"     "✎ Edit Step 5 — Disk & Filesystem (${DISK_TARGET})" \
+            "edit_user"     "✎ Edit Step 6 — Account & Shell (${USERNAME})" \
+            "abort"         "✗ Abort & Exit"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        case "$REPLY" in
+            edit_locale)   SUMMARY_JUMP_STEP=2; return 0 ;;
+            edit_keyboard) SUMMARY_JUMP_STEP=3; return 0 ;;
+            edit_timezone) SUMMARY_JUMP_STEP=4; return 0 ;;
+            edit_disk)     SUMMARY_JUMP_STEP=5; return 0 ;;
+            edit_user)     SUMMARY_JUMP_STEP=6; return 0 ;;
+            abort)         die "Aborted by user." ;;
+        esac
+        tui_yesno "Confirm Disk Write" "ALL CHANGES WILL BE WRITTEN TO ${DISK_TARGET}!\n\nBegin installing ${DISTRO_NAME} now?" "n" "Write & Install" "Go Back"
+        [ "$REPLY" != "y" ] && { SUMMARY_JUMP_STEP=7; return 0; }
+    else
+        printf '\n%s\n' "$summary_body"
+        text_choice "Choose an action:" 1 \
+            "Install ${DISTRO_NAME} onto ${DISK_TARGET} now" \
+            "Edit Step 2 — Language" \
+            "Edit Step 3 — Keyboard" \
+            "Edit Step 4 — Timezone" \
+            "Edit Step 5 — Disk & Filesystem" \
+            "Edit Step 6 — Account & Shell" \
+            "Abort"
+        [ "$UI_BACK" -eq 1 ] && return 0
+        case "$REPLY" in
+            "Edit Step 2"*) SUMMARY_JUMP_STEP=2; return 0 ;;
+            "Edit Step 3"*) SUMMARY_JUMP_STEP=3; return 0 ;;
+            "Edit Step 4"*) SUMMARY_JUMP_STEP=4; return 0 ;;
+            "Edit Step 5"*) SUMMARY_JUMP_STEP=5; return 0 ;;
+            "Edit Step 6"*) SUMMARY_JUMP_STEP=6; return 0 ;;
+            Abort*)         die "Aborted by user." ;;
+        esac
+        text_yesno "Write changes to ${DISK_TARGET} and begin installation?" "n"
+        if [ "$UI_BACK" -eq 1 ] || [ "$REPLY" != "y" ]; then
+            UI_BACK=0; SUMMARY_JUMP_STEP=7; return 0
+        fi
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# Installation Steps (Partition -> Unpack -> Configure -> mkinitcpio -> GRUB)
+# -----------------------------------------------------------------------------
+deactivate_disk_holders() {
+    local dev="$1" p mnt=""
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        mnt="$(findmnt -rn -S "$p" -o TARGET 2>/dev/null || true)"
+        if [ -n "$mnt" ] && [[ "$mnt" == "${LIVE_BOOTMNT}"* ]]; then
+            die "Target disk $dev holds the live ISO mount ($mnt); choose a different disk."
+        fi
+        swapoff "$p" 2>/dev/null || true
+    done < <(lsblk -lnpo NAME "$dev" 2>/dev/null || true)
+}
+
+format_root_partition() {
+    local part="$1" fstype="$2"
+    case "$fstype" in
+        ext4|ext3|ext2) "mkfs.${fstype}" -F -L root "$part" >/dev/null ;;
+        btrfs)          mkfs.btrfs -f -L root "$part" >/dev/null ;;
+        xfs)            mkfs.xfs -f -L root "$part" >/dev/null ;;
+        f2fs)           mkfs.f2fs -f -l root "$part" >/dev/null ;;
+        jfs)            mkfs.jfs -q -L root "$part" >/dev/null ;;
+        *)              die "Unsupported root filesystem: $fstype" ;;
+    esac
+}
+
+partition_erase() {
+    local dev="$1"
+    deactivate_disk_holders "$dev"
+    wipefs -af "$dev" >/dev/null 2>&1 || true
+    sgdisk --zap-all "$dev" >/dev/null
+    sgdisk -n1:0:+1M   -t1:EF02 -c1:"BIOS boot"  "$dev" >/dev/null
+    sgdisk -n2:0:+512M -t2:EF00 -c2:"EFI System" "$dev" >/dev/null
+    sgdisk -n3:0:+4G   -t3:8200 -c3:"swap"       "$dev" >/dev/null
+    sgdisk -n4:0:0     -t4:8300 -c4:"root"       "$dev" >/dev/null
+    partprobe "$dev" >/dev/null 2>&1 || true
+    sleep 1
+    udevadm settle >/dev/null 2>&1 || true
+    if [[ "$dev" =~ [0-9]$ ]]; then
+        EFI_PART="${dev}p2"; SWAP_PART="${dev}p3"; ROOT_PART="${dev}p4"
+    else
+        EFI_PART="${dev}2";  SWAP_PART="${dev}3";  ROOT_PART="${dev}4"
+    fi
+    mkfs.fat -F32 -n EFI "$EFI_PART" >/dev/null
+    mkswap -L swap "$SWAP_PART" >/dev/null
+    format_root_partition "$ROOT_PART" "$ROOT_FSTYPE"
+}
+
+format_manual_partitions() {
+    [ "$FORMAT_ROOT" -eq 1 ] && format_root_partition "$ROOT_PART" "$ROOT_FSTYPE"
+    [ -n "$EFI_PART" ] && [ "$FORMAT_EFI" -eq 1 ] && mkfs.fat -F32 -n EFI "$EFI_PART" >/dev/null
+    if [ -n "$SWAP_PART" ]; then
+        swapoff "$SWAP_PART" 2>/dev/null || true
+        [ "$FORMAT_SWAP" -eq 1 ] && mkswap -L swap "$SWAP_PART" >/dev/null
+    fi
+}
+
+mount_root_target() {
+    mkdir -p "$TARGET_ROOT"
+    if [ "$ROOT_FSTYPE" = "btrfs" ] && [ "$BTRFS_OPENSUSE_LAYOUT" -eq 1 ]; then
+        local btrfs_top
+        btrfs_top="$(mktemp -d)"
+        mount "$ROOT_PART" "$btrfs_top"
+        btrfs subvolume create "$btrfs_top/@"
+        btrfs subvolume create "$btrfs_top/@home"
+        btrfs subvolume create "$btrfs_top/@snapshots"
+        btrfs subvolume create "$btrfs_top/@var_log"
+        btrfs subvolume create "$btrfs_top/@var_cache"
+        chattr +C "$btrfs_top/@var_log" "$btrfs_top/@var_cache" 2>/dev/null || true
+        umount "$btrfs_top"
+        rmdir "$btrfs_top"
+
+        mount -o "subvol=@,compress=zstd:1,noatime" "$ROOT_PART" "$TARGET_ROOT"
+        MOUNT_POINTS+=("$TARGET_ROOT")
+        mkdir -p "$TARGET_ROOT/home" "$TARGET_ROOT/.snapshots" "$TARGET_ROOT/var/log" "$TARGET_ROOT/var/cache"
+        mount -o "subvol=@home,compress=zstd:1,noatime" "$ROOT_PART" "$TARGET_ROOT/home"
+        MOUNT_POINTS+=("$TARGET_ROOT/home")
+        mount -o "subvol=@snapshots,compress=zstd:1,noatime" "$ROOT_PART" "$TARGET_ROOT/.snapshots"
+        MOUNT_POINTS+=("$TARGET_ROOT/.snapshots")
+        mount -o "subvol=@var_log,noatime" "$ROOT_PART" "$TARGET_ROOT/var/log"
+        MOUNT_POINTS+=("$TARGET_ROOT/var/log")
+        mount -o "subvol=@var_cache,noatime" "$ROOT_PART" "$TARGET_ROOT/var/cache"
+        MOUNT_POINTS+=("$TARGET_ROOT/var/cache")
+    else
+        mount "$ROOT_PART" "$TARGET_ROOT"
+        MOUNT_POINTS+=("$TARGET_ROOT")
+    fi
+}
+
+unpack_target() {
+    if [ "$LIVE_IMAGE_TYPE" = "squashfs" ] && command -v unsquashfs >/dev/null 2>&1; then
+        if [ "$UI_MODE" = "tui" ]; then
+            unsquashfs -no-progress -d "$TARGET_ROOT" -f "$LIVE_IMAGE_PATH" >> "$INSTALL_LOG" 2>&1 &
+            local pid=$! pct=20
+            while kill -0 "$pid" 2>/dev/null; do
+                (( pct < 55 )) && pct=$((pct + 2))
+                progress_update "$pct" "Unpacking live SquashFS image..."
+                sleep 1
+            done
+            wait "$pid"
+        else
+            unsquashfs -d "$TARGET_ROOT" -f "$LIVE_IMAGE_PATH"
+        fi
+    else
+        local tmp_mnt
+        tmp_mnt="$(mktemp -d)"
+        mount -t "$LIVE_IMAGE_TYPE" -o loop "$LIVE_IMAGE_PATH" "$tmp_mnt"
+        rsync -aHAX --numeric-ids "$tmp_mnt"/ "$TARGET_ROOT"/ >> "$INSTALL_LOG" 2>&1
+        umount "$tmp_mnt"
+        rmdir "$tmp_mnt"
+    fi
+}
+
+mount_target_runtime() {
+    if [ -n "$EFI_PART" ]; then
+        mkdir -p "$TARGET_ROOT/boot/efi"
+        mount "$EFI_PART" "$TARGET_ROOT/boot/efi"
+        MOUNT_POINTS+=("$TARGET_ROOT/boot/efi")
+    fi
+    if [ -n "$SWAP_PART" ]; then
+        swapon "$SWAP_PART" && SWAP_ACTIVATED=1 || true
+    fi
+    mkdir -p "$TARGET_ROOT/proc" "$TARGET_ROOT/sys" "$TARGET_ROOT/dev" "$TARGET_ROOT/run"
+    mount -t proc  proc  "$TARGET_ROOT/proc";  MOUNT_POINTS+=("$TARGET_ROOT/proc")
+    mount -t sysfs sysfs "$TARGET_ROOT/sys";   MOUNT_POINTS+=("$TARGET_ROOT/sys")
+    if [ -d /sys/firmware/efi/efivars ]; then
+        mkdir -p "$TARGET_ROOT/sys/firmware/efi/efivars"
+        mount -t efivarfs efivarfs "$TARGET_ROOT/sys/firmware/efi/efivars" 2>/dev/null && MOUNT_POINTS+=("$TARGET_ROOT/sys/firmware/efi/efivars") || true
+    fi
+    mount --bind /dev "$TARGET_ROOT/dev";      MOUNT_POINTS+=("$TARGET_ROOT/dev")
+    mkdir -p "$TARGET_ROOT/dev/pts"
+    mount -t devpts devpts "$TARGET_ROOT/dev/pts" 2>/dev/null && MOUNT_POINTS+=("$TARGET_ROOT/dev/pts") || true
+    mount -t tmpfs tmpfs "$TARGET_ROOT/run";   MOUNT_POINTS+=("$TARGET_ROOT/run")
+}
+
+restore_target_boot_kernels() {
+    mkdir -p "$TARGET_ROOT/boot"
+    local mod pkgbase
+    for mod in "$TARGET_ROOT/usr/lib/modules/"*; do
+        [ -f "${mod}/vmlinuz" ] || continue
+        if [ -f "${mod}/pkgbase" ]; then pkgbase="$(<"${mod}/pkgbase")"; else pkgbase="linux"; fi
+        cp -f "${mod}/vmlinuz" "$TARGET_ROOT/boot/vmlinuz-${pkgbase}"
+    done
+    local ucode
+    for ucode in intel-ucode.img amd-ucode.img; do
+        [ -f "${LIVE_ARCH_DIR}/boot/${ucode}" ] && cp -f "${LIVE_ARCH_DIR}/boot/${ucode}" "$TARGET_ROOT/boot/${ucode}"
+    done
+}
+
+configure_fstab() {
+    if command -v genfstab >/dev/null 2>&1; then
+        genfstab -U "$TARGET_ROOT" > "$TARGET_ROOT/etc/fstab"
+    else
+        local root_uuid
+        root_uuid="$(blkid -s UUID -o value "$ROOT_PART")"
+        printf 'UUID=%s\t/\t%s\tdefaults\t0\t1\n' "$root_uuid" "$ROOT_FSTYPE" > "$TARGET_ROOT/etc/fstab"
+    fi
+}
+
+configure_machineid() {
+    rm -f "$TARGET_ROOT/etc/machine-id"
+    chroot "$TARGET_ROOT" systemd-machine-id-setup >/dev/null 2>&1 || true
+}
+
+configure_locale_and_tz() {
+    sed -i "s/^# *${LOCALE}/${LOCALE}/" "$TARGET_ROOT/etc/locale.gen" 2>/dev/null || true
+    grep -qxF "${LOCALE} UTF-8" "$TARGET_ROOT/etc/locale.gen" || echo "${LOCALE} UTF-8" >> "$TARGET_ROOT/etc/locale.gen"
+    chroot "$TARGET_ROOT" locale-gen
+    echo "LANG=${LOCALE}" > "$TARGET_ROOT/etc/locale.conf"
+    ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "$TARGET_ROOT/etc/localtime"
+    chroot "$TARGET_ROOT" hwclock --systohc --utc || true
+}
+
+configure_keyboard() {
+    {
+        printf 'KEYMAP=%s\n' "$KEYBOARD_LAYOUT"
+        printf 'XKBLAYOUT=%s\n' "$KEYBOARD_LAYOUT"
+        [ -n "$KEYBOARD_VARIANT" ] && printf 'XKBVARIANT=%s\n' "$KEYBOARD_VARIANT"
+    } > "$TARGET_ROOT/etc/vconsole.conf"
+    mkdir -p "$TARGET_ROOT/etc/X11/xorg.conf.d"
+    cat > "$TARGET_ROOT/etc/X11/xorg.conf.d/00-keyboard.conf" <<EOF
+Section "InputClass"
+    Identifier "system-keyboard"
+    MatchIsKeyboard "on"
+    Option "XkbLayout" "${KEYBOARD_LAYOUT}"
+$([ -n "$KEYBOARD_VARIANT" ] && printf '    Option "XkbVariant" "%s"\n' "$KEYBOARD_VARIANT")
+EndSection
+EOF
+}
+
+create_target_user() {
+    local shell_use="/bin/bash"
+    [ -x "$TARGET_ROOT${USER_SHELL}" ] && shell_use="$USER_SHELL"
+    chroot "$TARGET_ROOT" useradd -m -s "$shell_use" -c "$FULLNAME" "$USERNAME"
+    printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$TARGET_ROOT" chpasswd
+    for g in wheel adm audio video storage optical network lp; do
+        chroot "$TARGET_ROOT" getent group "$g" >/dev/null 2>&1 && chroot "$TARGET_ROOT" usermod -aG "$g" "$USERNAME" || true
+    done
+    mkdir -p "$TARGET_ROOT/etc/sudoers.d"
+    printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$TARGET_ROOT/etc/sudoers.d/10-wheel"
+    chmod 0440 "$TARGET_ROOT/etc/sudoers.d/10-wheel"
+    echo "$HOSTNAME" > "$TARGET_ROOT/etc/hostname"
+    cat > "$TARGET_ROOT/etc/hosts" <<EOF
+127.0.0.1 localhost
+::1       localhost
+127.0.1.1 ${HOSTNAME}.localdomain ${HOSTNAME}
+EOF
+}
+
+configure_opensuse_snapper() {
+    [ "$ROOT_FSTYPE" = "btrfs" ] && [ "$BTRFS_OPENSUSE_LAYOUT" -eq 1 ] || return 0
+    chroot "$TARGET_ROOT" pacman -Qq snapper >/dev/null 2>&1 || return 0
+
+    umount "$TARGET_ROOT/.snapshots" 2>/dev/null || true
+    rmdir "$TARGET_ROOT/.snapshots" 2>/dev/null || true
+    chroot "$TARGET_ROOT" snapper --no-dbus -c root create-config / || true
+    chroot "$TARGET_ROOT" btrfs subvolume delete /.snapshots 2>/dev/null || true
+    mkdir -p "$TARGET_ROOT/.snapshots"
+    mount -o "subvol=@snapshots,compress=zstd:1,noatime" "$ROOT_PART" "$TARGET_ROOT/.snapshots"
+    if [ -f "$TARGET_ROOT/etc/snapper/configs/root" ]; then
+        sed -i \
+            -e 's/^ALLOW_GROUPS=.*/ALLOW_GROUPS="wheel"/' \
+            -e 's/^TIMELINE_CREATE=.*/TIMELINE_CREATE="no"/' \
+            -e 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT="10"/' \
+            -e 's/^NUMBER_LIMIT_IMPORTANT=.*/NUMBER_LIMIT_IMPORTANT="5"/' \
+            "$TARGET_ROOT/etc/snapper/configs/root"
+    fi
+    if [ -f "$TARGET_ROOT/usr/lib/initcpio/install/grub-btrfs-overlayfs" ] && \
+       ! grep -q 'grub-btrfs-overlayfs' "$TARGET_ROOT/etc/mkinitcpio.conf"; then
+        sed -i 's/\(HOOKS=(.*fsck\)/\1 grub-btrfs-overlayfs/' "$TARGET_ROOT/etc/mkinitcpio.conf"
+    fi
+    chroot "$TARGET_ROOT" systemctl enable grub-btrfsd.service >/dev/null 2>&1 || true
+    chroot "$TARGET_ROOT" snapper --no-dbus -c root create -d "Initial Arch Linux installation" >/dev/null 2>&1 || true
+}
+
+strip_live_artifacts_and_regen_initramfs() {
+    rm -f "$TARGET_ROOT/etc/mkinitcpio.conf.d/archiso.conf" \
+          "$TARGET_ROOT/etc/systemd/system/getty@tty1.service.d/autologin.conf" \
+          "$TARGET_ROOT/etc/sddm.conf.d/90-avb-live-autologin.conf" \
+          "$TARGET_ROOT/etc/lightdm/lightdm.conf.d/90-avb-live-autologin.conf" \
+          "$TARGET_ROOT/etc/gdm/custom.conf" \
+          "$TARGET_ROOT/etc/sudoers.d/90-avb-live-wheel" \
+          "$TARGET_ROOT/usr/local/bin/install-system" \
+          "$TARGET_ROOT/etc/profile.d/99-avb-live-cli.sh" \
+          "$TARGET_ROOT/usr/share/applications/install-system.desktop" \
+          "$TARGET_ROOT/usr/share/applications/calamares-install.desktop" \
+          "$TARGET_ROOT/etc/skel/Desktop/install-system.desktop" \
+          "$TARGET_ROOT/etc/skel/Desktop/calamares-install.desktop"
+    rm -rf "$TARGET_ROOT/etc/calamares"
+
+    for live_u in arch cachyos; do
+        if chroot "$TARGET_ROOT" id "$live_u" >/dev/null 2>&1 && [ "$live_u" != "$USERNAME" ]; then
+            chroot "$TARGET_ROOT" userdel -r "$live_u" >/dev/null 2>&1 || true
+        fi
+    done
+
+    chroot "$TARGET_ROOT" mkinitcpio -P
+}
+
+install_grub_bootloader() {
+    local boot_id="ArchLinux"
+    [ "$DISTRO_ID" = "cachyos" ] && boot_id="CachyOS"
+
+    if [ -n "$EFI_PART" ] && [ -d /sys/firmware/efi ]; then
+        chroot "$TARGET_ROOT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$boot_id" --recheck
+        chroot "$TARGET_ROOT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$boot_id" --removable --recheck
+    elif [ -n "$EFI_PART" ]; then
+        chroot "$TARGET_ROOT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$boot_id" --no-nvram --removable --recheck 2>/dev/null || true
+    fi
+
+    if [ -d /sys/firmware/efi ]; then
+        chroot "$TARGET_ROOT" grub-install --target=i386-pc "$DISK_TARGET" 2>/dev/null || true
+    else
+        chroot "$TARGET_ROOT" grub-install --target=i386-pc "$DISK_TARGET"
+    fi
+
+    chroot "$TARGET_ROOT" grub-mkconfig -o /boot/grub/grub.cfg
+}
+
+umount_target() {
+    if [ "${SWAP_ACTIVATED:-0}" -eq 1 ] && [ -n "${SWAP_PART:-}" ]; then
+        swapoff "$SWAP_PART" 2>/dev/null || true
+    fi
+    SWAP_ACTIVATED=0
+    local idx mp=""
+    for (( idx=${#MOUNT_POINTS[@]}-1 ; idx>=0 ; idx-- )); do
+        mp="${MOUNT_POINTS[$idx]}"
+        [ -n "$mp" ] || continue
+        mountpoint -q "$mp" 2>/dev/null && { umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true; }
+    done
+    MOUNT_POINTS=()
+    [ -d "$TARGET_ROOT" ] && rmdir "$TARGET_ROOT" 2>/dev/null || true
+}
+
+run_step_logged() {
+    local pct="$1" msg="$2"; shift 2
+    CURRENT_INSTALL_STEP="$msg"
+    progress_update "$pct" "$msg"
+    if [ "$UI_MODE" = "tui" ]; then
+        "$@" >> "$INSTALL_LOG" 2>&1
+    else
+        "$@" 2>&1 | tee -a "$INSTALL_LOG"
+    fi
+}
+
+run_installation() {
+    STEP_LABEL="Installing ${DISTRO_NAME}"
+    : > "$INSTALL_LOG" 2>/dev/null || INSTALL_LOG="$(mktemp /tmp/install-system-log.XXXXXX)"
+
+    if [ "$UI_MODE" = "tui" ]; then
+        open_gauge "Installing ${DISTRO_NAME}" "Preparing installation..."
+    else
+        step "Installing ${DISTRO_NAME}"; hr
+    fi
+
+    trap 'die "Installation failed during: ${CURRENT_INSTALL_STEP:-unknown}"' ERR
+
+    if [ "$DISK_MODE" = "erase" ]; then
+        run_step_logged 5  "[1/13] Partitioning and formatting ${DISK_TARGET}..." partition_erase "$DISK_TARGET"
+    else
+        run_step_logged 5  "[1/13] Preparing partitions on ${DISK_TARGET}..." format_manual_partitions
+    fi
+    run_step_logged 12 "[2/13] Mounting root filesystem..." mount_root_target
+    CURRENT_INSTALL_STEP="Unpacking live rootfs image"
+    progress_update 18 "[3/13] Unpacking ${LIVE_IMAGE_TYPE} image..."
+    unpack_target
+    run_step_logged 58 "[4/13] Mounting EFI and virtual filesystems..." mount_target_runtime
+    run_step_logged 63 "[5/13] Restoring kernel & microcode to /boot..." restore_target_boot_kernels
+    run_step_logged 68 "[6/13] Generating /etc/fstab (genfstab -U)..." configure_fstab
+    run_step_logged 72 "[7/13] Generating /etc/machine-id..." configure_machineid
+    run_step_logged 76 "[8/13] Configuring locale (${LOCALE}) & timezone (${TIMEZONE})..." configure_locale_and_tz
+    run_step_logged 80 "[9/13] Configuring keyboard (${KEYBOARD_LAYOUT})..." configure_keyboard
+    run_step_logged 84 "[10/13] Creating user (${USERNAME}) & wheel sudoers..." create_target_user
+    run_step_logged 88 "[11/13] Configuring Btrfs Snapper & snapshots (if enabled)..." configure_opensuse_snapper
+    run_step_logged 92 "[12/13] Stripping live config & regenerating mkinitcpio -P..." strip_live_artifacts_and_regen_initramfs
+    run_step_logged 96 "[13/13] Installing GRUB bootloader..." install_grub_bootloader
+    umount_target >> "$INSTALL_LOG" 2>&1
+    sync
+
+    trap - ERR
+    progress_update 100 "Installation complete!"
+    if [ "$UI_MODE" = "tui" ]; then sleep 0.5; close_gauge; else printf '\n'; ok "Installation complete! Log: ${INSTALL_LOG}"; fi
+}
+
+step_finished() {
+    local action="restart"
+    if [ "$UI_MODE" = "tui" ]; then
+        tui_menu "Installation Complete" "${DISTRO_NAME} has been installed onto ${DISK_TARGET}!" "restart" \
+            "restart"  "↻ Restart Now (recommended)" \
+            "continue" "← Continue in Live Session"
+        action="$REPLY"
+    else
+        banner "${DISTRO_NAME} Installation Complete!"
+        text_choice "Next action:" 1 "Restart Now (recommended)" "Continue in Live Session"
+        case "$REPLY" in Restart*) action="restart" ;; *) action="continue" ;; esac
+    fi
+    if [ "$action" = "restart" ]; then
+        systemctl -i reboot || reboot
+    else
+        ok "Target unmounted. Run 'sudo reboot' when ready."
+    fi
+}
+
+main() {
+    parse_cli_args "$@"
+    require_root
+    check_live_env
+
+    local cur_step=1 return_to_summary=0 SUMMARY_JUMP_STEP=0
+    while [ "$cur_step" -le 7 ]; do
+        UI_BACK=0
+        case "$cur_step" in
+            1) step_welcome ;;
+            2) step_locale ;;
+            3) step_keyboard ;;
+            4) step_timezone ;;
+            5) step_disk ;;
+            6) step_user ;;
+            7)
+                return_to_summary=0
+                step_summary
+                if [ "$SUMMARY_JUMP_STEP" -ge 2 ] && [ "$SUMMARY_JUMP_STEP" -le 6 ]; then
+                    cur_step="$SUMMARY_JUMP_STEP"; return_to_summary=1; continue
+                elif [ "$SUMMARY_JUMP_STEP" -eq 7 ]; then
+                    cur_step=7; continue
+                fi
+                ;;
+        esac
+        if [ "$UI_BACK" -eq 1 ]; then
+            if [ "$return_to_summary" -eq 1 ]; then return_to_summary=0; cur_step=7
+            elif [ "$cur_step" -gt 1 ]; then cur_step=$((cur_step - 1)); fi
+        else
+            if [ "$return_to_summary" -eq 1 ]; then return_to_summary=0; cur_step=7
+            else cur_step=$((cur_step + 1)); fi
+        fi
+    done
+
+    run_installation
+    step_finished
+}
+
+main "$@"

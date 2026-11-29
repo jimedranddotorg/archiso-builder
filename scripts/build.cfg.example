@@ -1,0 +1,92 @@
+# Example build configuration (Advanced Mode)
+#
+# Config files are loaded only in Advanced Mode (--advanced or ADVANCED_MODE=1).
+# Copy this file to build.cfg (or build-cachyos.cfg, build-vm.cfg, etc.) in
+# scripts/, or pass --advanced --config=/path/to/file.cfg.
+# You can also generate a file interactively with --generate-config.
+#
+# Precedence: CLI flags > config file > environment > prompts > defaults.
+
+# --- Core ---
+# TARGET_ARCH_RELEASE=rolling          # rolling
+# TARGET_ARCH=x86_64                   # x86_64 (amd64 accepted as alias)
+# TARGET_IMAGE_PROFILE=desktop         # desktop | gaming | cli | tiny
+# TARGET_ARCH_MIRROR=                  # Optional mirror URL override
+# TARGET_MULTILIB=1                    # 0 | 1 ([multilib] repo)
+# TARGET_KERNEL_FLAVOR=linux           # linux | lts | zen | hardened | cachyos | cachyos-lts | cachyos-bore | cachyos-bmq | cachyos-deckify
+# TARGET_KERNEL_PACKAGE=               # Optional explicit kernel package override
+
+# --- Repositories & Performance ---
+# TARGET_CACHYOS_REPO=0                # 0 | 1 (include [cachyos] below [extra] on Vanilla Arch)
+# TARGET_OBS_JIM_REPO=0                # 0 | 1 (include home_jimed-rand_archlinux_Arch OBS repo)
+# TARGET_CACHYOS_SETTINGS=0            # 0 | 1 (cachyos-settings / ananicy-cpp)
+# TARGET_SCX_SCHEDS=0                  # 0 | 1 (sched-ext schedulers; auto-enabled on gaming)
+# TARGET_CACHYOS_PREBUILT_PARU=1       # 0 | 1
+
+# --- Desktop, WM, Display Manager & GPU ---
+# TARGET_DESKTOP=kde-plasma            # kde-plasma, gnome, cosmic, xfce, cinnamon, budgie, mate, lxqt, lxde, hyprland, sway, niri, i3, openbox, custom...
+# TARGET_CUSTOM_DESKTOP_PKGS=          # Space-separated packages when TARGET_DESKTOP=custom (or extras)
+# TARGET_DISPLAY_MANAGER=auto          # auto | sddm | gdm | lightdm | cosmic-greeter | plasma-login-manager | greetd | ly | lemurs | emptty | lxdm | none
+# TARGET_KDE_TIER=standard             # minimal | standard | full
+# TARGET_GNOME_EXTRAS=0                # 0 | 1 (gnome-extra)
+# TARGET_MATE_EXTRAS=0                 # 0 | 1 (mate-extra)
+# TARGET_GPU_NVIDIA=none               # none | open | proprietary | legacy
+# TARGET_NETWORK_STACK=network-manager # networkd | network-manager
+
+# --- Browsers (Desktop & Gaming profiles) ---
+# TARGET_FIREFOX=1                     # 0 | 1 (official [extra] firefox)
+# TARGET_HELIUM=1                      # 0 | 1 (helium-browser-bin)
+# TARGET_BRAVE_CHANNEL=none            # none | release | origin
+# TARGET_LIBREWOLF=0                   # 0 | 1 (AUR librewolf-bin)
+# TARGET_CHROMIUM=0                    # 0 | 1
+# TARGET_VIVALDI=0                     # 0 | 1
+# TARGET_THUNDERBIRD=0                 # 0 | 1
+
+# --- AUR, Services & Security ---
+# TARGET_PARU=1                        # 0 | 1 (pre-install paru AUR helper)
+# TARGET_VMWARE_WORKSTATION=0          # 0 | 1 (vmware-workstation-jim from OBS repo)
+# TARGET_GUEST_AGENTS=0                # 0 | 1 (qemu-guest-agent, open-vm-tools, spice-vdagent)
+# TARGET_BTRFS_SNAPSHOTS=1             # 0 | 1 (snapper, snap-pac, grub-btrfs)
+# TARGET_GRML_ZSH=1                    # 0 | 1 (zsh + grml-zsh-config)
+# TARGET_FWUPD=0                       # 0 | 1
+# TARGET_OPENSSH_SERVER=0              # 0 | 1
+# TARGET_COCKPIT=0                     # 0 | 1
+# TARGET_REFLECTOR=0                   # 0 | 1
+# TARGET_BLUETOOTH=0                   # 0 | 1
+# TARGET_SECURITY=none                 # none | apparmor
+# TARGET_TINY_FIRMWARE=none            # none | full (--profile=tiny firmware choice)
+
+# --- ISO Options ---
+# TARGET_ISO_COMP=zstd                 # zstd | xz | erofs (tiny defaults to xz)
+# TARGET_INSTALLER=calamares           # calamares | cli
+# GRUB_LIVEBOOT_LABEL=Boot Arch Linux Live (x86_64)
+# TARGET_EXPORT_PROFILE=               # Optional directory path to export Archiso profiledef.sh
+
+# --- Disk Image Options (build-vm / build-removable & CachyOS equivalents) ---
+# TARGET_FIRMWARE=uefi                 # uefi | hybrid (removable defaults to hybrid)
+# TARGET_ROOT_FS=ext4                  # ext4 | btrfs | xfs
+# TARGET_DISK_SIZE_GB=32               # default 32 (vm) or 16 (removable) or 8 (tiny)
+# TARGET_IMG_ALLOC=truncate            # truncate | fallocate | dd
+# TARGET_USER_MODE=deploy              # build | deploy
+# TARGET_USERNAME=
+# TARGET_USER_PASSWORD=
+# TARGET_USER_FULLNAME=
+# TARGET_HOSTNAME=
+# TARGET_SHELL=bash                    # bash | zsh | fish
+# TARGET_VM_FORMATS=qcow2              # qcow2,vdi,vmdk,vhdx | all | none (compressed to .xz)
+
+# --- Locale & Keyboard (Unattended) ---
+# TARGET_LOCALE=en_US.UTF-8
+# TARGET_KEYBOARD_LAYOUT=us
+# TARGET_KEYBOARD_VARIANT=
+
+# --- Output, UI & Advanced Behavior ---
+# TARGET_NAME=
+# ARCHISO_BUILDER_WORKSPACE=
+# AVB_WORKSPACE=
+# AVB_OUTPUT_DIR=
+# AVB_UI_MODE=cli                      # cli | tui
+# ADVANCED_MODE=1                      # 0 | 1
+# HOOKS_DIR=
+# INTERACTIVE=0                        # 0 | 1
+# NO_CONFIRM=1                         # 0 | 1

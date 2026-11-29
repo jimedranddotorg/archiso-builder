@@ -1,0 +1,29 @@
+---
+componentName: arch
+
+welcomeStyleCalamares: true
+welcomeExpandingLogo:  true
+windowExpanding:       normal
+windowSize:            800px,520px
+
+strings:
+    productName:         Arch Linux
+    shortProductName:    Arch
+    version:             "@VERSION@"
+    shortVersion:        "@CODENAME@"
+    versionedName:       Arch Linux @VERSION@
+    shortVersionedName:  Arch Linux @VERSION@
+    bootloaderEntryName: ArchLinux
+    productUrl:          https://archlinux.org/
+
+images:
+    productLogo:         "logo.png"
+    productIcon:         "icon.png"
+
+slideshow:               "show.qml"
+slideshowAPI:            1
+
+style:
+    SidebarBackground:    "#0D1B2A"
+    SidebarText:          "#FFFFFF"
+    SidebarTextCurrent:   "#1793D1"

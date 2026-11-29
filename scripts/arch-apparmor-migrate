@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# arch-apparmor-migrate — Enable or disable AppArmor LSM + GRUB parameters on Arch Linux.
+# Installed to /usr/local/bin/arch-apparmor-migrate on built systems.
+set -euo pipefail
+
+GRUB_DROPIN="/etc/default/grub.d/60-apparmor.cfg"
+
+usage() {
+    cat <<'EOF'
+arch-apparmor-migrate — Enable, disable, or inspect AppArmor LSM on Arch Linux
+
+USAGE
+  sudo arch-apparmor-migrate [--enable | --disable | --status]
+
+OPTIONS
+  --enable    Install apparmor (if needed), enable apparmor.service, write
+              /etc/default/grub.d/60-apparmor.cfg (lsm=...apparmor...), and
+              regenerate /boot/grub/grub.cfg (default action)
+  --disable   Remove AppArmor GRUB drop-in, disable apparmor.service, and
+              regenerate /boot/grub/grub.cfg
+  --status    Show AppArmor kernel/module/service state
+  -h, --help  Show this help message
+EOF
+}
+
+need_root() {
+    if [[ "$(id -u)" -ne 0 ]]; then
+        echo "ERROR: Run as root (sudo $0 $*)." >&2
+        exit 1
+    fi
+}
+
+show_status() {
+    echo "=== AppArmor Status (Arch Linux) ==="
+    if [[ -r /sys/module/apparmor/parameters/enabled ]]; then
+        echo "Kernel module enabled : $(cat /sys/module/apparmor/parameters/enabled)"
+    else
+        echo "Kernel module enabled : N (/sys/module/apparmor not loaded)"
+    fi
+    if [[ -r /sys/kernel/security/lsm ]]; then
+        echo "Active LSM stack      : $(cat /sys/kernel/security/lsm)"
+    fi
+    echo "Service state         : $(systemctl is-enabled apparmor.service 2>/dev/null || echo 'not-enabled')"
+    echo "GRUB drop-in          : $([[ -f "$GRUB_DROPIN" ]] && echo "present ($GRUB_DROPIN)" || echo "absent")"
+    if command -v aa-status >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+        aa-status 2>/dev/null || true
+    fi
+}
+
+regen_grub() {
+    if command -v grub-mkconfig >/dev/null 2>&1 && [[ -f /etc/default/grub ]]; then
+        if ! grep -q '/etc/default/grub\.d' /etc/default/grub 2>/dev/null; then
+            mkdir -p /etc/default/grub.d
+            # Ensure /etc/default/grub sources /etc/default/grub.d/*.cfg on Arch
+            cat <<'EOF' >> /etc/default/grub
+
+for _cfg in /etc/default/grub.d/*.cfg; do
+    [ -r "$_cfg" ] && . "$_cfg"
+done
+EOF
+        fi
+        grub-mkconfig -o /boot/grub/grub.cfg
+    fi
+}
+
+action="enable"
+case "${1:-}" in
+    ""|--enable)  action="enable" ;;
+    --disable)    action="disable" ;;
+    --status)     action="status" ;;
+    -h|--help)    usage; exit 0 ;;
+    *)            echo "Unknown option '$1'." >&2; usage; exit 1 ;;
+esac
+
+if [[ "$action" == "status" ]]; then
+    show_status
+    exit 0
+fi
+
+need_root "$@"
+
+if [[ "$action" == "enable" ]]; then
+    if ! pacman -Qq apparmor >/dev/null 2>&1; then
+        echo "==> Installing apparmor via pacman ..."
+        pacman -Sy --noconfirm --needed apparmor
+    fi
+    mkdir -p /etc/default/grub.d
+    cat <<'EOF' > "$GRUB_DROPIN"
+# AppArmor LSM kernel parameters (managed by arch-apparmor-migrate)
+GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT} lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
+EOF
+    systemctl enable apparmor.service
+    regen_grub
+    echo "==> AppArmor enabled. Reboot to activate the AppArmor LSM stack."
+else
+    rm -f "$GRUB_DROPIN"
+    systemctl disable apparmor.service 2>/dev/null || true
+    regen_grub
+    echo "==> AppArmor disabled in GRUB and systemd. Reboot to apply."
+fi
+EOF

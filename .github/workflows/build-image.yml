@@ -1,0 +1,333 @@
+name: Build Arch / CachyOS Image
+
+# Quota & ToS guardrails for GitHub Free & Pro accounts:
+# - Manual workflow_dispatch only (never runs on push/PR)
+# - Strict timeout-minutes: 90 and single-concurrency per target
+# - Uses prebuilt binary packages only (no heavy AUR source compilation on runners)
+# - Short artifact retention (default 3 days) to stay within 500 MB (Free) / 2 GB (Pro) quotas
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: "Target distribution"
+        type: choice
+        options:
+          - arch
+          - cachyos
+        default: arch
+      output:
+        description: "Output artifact type"
+        type: choice
+        options:
+          - iso
+          - vm
+          - removable
+        default: iso
+      profile:
+        description: "System profile"
+        type: choice
+        options:
+          - desktop
+          - gaming
+          - cli
+          - tiny
+        default: desktop
+      desktop:
+        description: "Desktop environment or WM (desktop / gaming profile)"
+        type: choice
+        options:
+          - kde-plasma
+          - gnome
+          - cosmic
+          - xfce
+          - cinnamon
+          - budgie
+          - mate
+          - lxqt
+          - lxde
+          - hyprland
+          - sway
+          - niri
+          - i3
+          - openbox
+        default: kde-plasma
+      kde_tier:
+        description: "KDE Plasma tier (when desktop = kde-plasma)"
+        type: choice
+        options:
+          - standard
+          - minimal
+          - full
+        default: standard
+      kernel:
+        description: "Kernel flavor (auto = linux on Arch, cachyos on CachyOS)"
+        type: choice
+        options:
+          - auto
+          - linux
+          - lts
+          - zen
+          - hardened
+          - cachyos
+          - cachyos-lts
+          - cachyos-deckify
+        default: auto
+      iso_comp:
+        description: "ISO rootfs compression (when output = iso)"
+        type: choice
+        options:
+          - zstd
+          - xz
+          - erofs
+        default: zstd
+      firefox:
+        description: "Pre-install Firefox (desktop / gaming)"
+        type: boolean
+        default: true
+      helium:
+        description: "Pre-install Helium browser (desktop / gaming)"
+        type: boolean
+        default: true
+      nvidia:
+        description: "NVIDIA GPU driver (Mesa AMD/Intel always included)"
+        type: choice
+        options:
+          - none
+          - open
+          - proprietary
+        default: none
+      paru:
+        description: "Pre-install paru AUR helper (auto = yes except tiny)"
+        type: choice
+        options:
+          - auto
+          - enable
+          - disable
+        default: auto
+      vmware_workstation:
+        description: "Install vmware-workstation-jim from OBS repo"
+        type: boolean
+        default: false
+      security:
+        description: "Security LSM policy"
+        type: choice
+        options:
+          - none
+          - apparmor
+        default: none
+      tiny_firmware:
+        description: "Firmware on tiny profile"
+        type: choice
+        options:
+          - none
+          - full
+        default: none
+      firmware:
+        description: "Disk image firmware (auto = hybrid on removable, uefi on vm)"
+        type: choice
+        options:
+          - auto
+          - uefi
+          - hybrid
+        default: auto
+      root_fs:
+        description: "Disk image root filesystem (when output = vm/removable)"
+        type: choice
+        options:
+          - ext4
+          - btrfs
+          - xfs
+        default: ext4
+      disk_size_gb:
+        description: "Disk size in GB (blank = default 32 vm / 16 removable / 8 tiny)"
+        type: string
+        default: ""
+      vm_formats:
+        description: "VM export formats (when output = vm)"
+        type: choice
+        options:
+          - qcow2
+          - all
+          - none
+        default: qcow2
+      openssh_server:
+        description: "Pre-install & enable OpenSSH server"
+        type: boolean
+        default: false
+      retention_days:
+        description: "Artifact retention days (1-7; keep low for Free/Pro storage quotas)"
+        type: choice
+        options:
+          - "1"
+          - "3"
+          - "5"
+          - "7"
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ inputs.distro }}-${{ inputs.output }}-${{ inputs.profile }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ inputs.distro }}-${{ inputs.output }} (${{ inputs.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      IN_DISTRO: ${{ inputs.distro }}
+      IN_OUTPUT: ${{ inputs.output }}
+      IN_PROFILE: ${{ inputs.profile }}
+      IN_DESKTOP: ${{ inputs.desktop }}
+      IN_KDE_TIER: ${{ inputs.kde_tier }}
+      IN_KERNEL: ${{ inputs.kernel }}
+      IN_ISO_COMP: ${{ inputs.iso_comp }}
+      IN_FIREFOX: ${{ inputs.firefox }}
+      IN_HELIUM: ${{ inputs.helium }}
+      IN_NVIDIA: ${{ inputs.nvidia }}
+      IN_PARU: ${{ inputs.paru }}
+      IN_VMWARE: ${{ inputs.vmware_workstation }}
+      IN_SECURITY: ${{ inputs.security }}
+      IN_TINY_FW: ${{ inputs.tiny_firmware }}
+      IN_FIRMWARE: ${{ inputs.firmware }}
+      IN_ROOT_FS: ${{ inputs.root_fs }}
+      IN_DISK_SIZE_GB: ${{ inputs.disk_size_gb }}
+      IN_VM_FORMATS: ${{ inputs.vm_formats }}
+      IN_OPENSSH: ${{ inputs.openssh_server }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Free runner disk space and prepare directories
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          ws_base="${RUNNER_TEMP}/avb-ws"
+          out_base="${RUNNER_TEMP}/avb-out"
+          if [[ -d /mnt && -w /mnt ]]; then
+            mnt_avail="$(df -Pm /mnt | awk 'NR==2 {print $4}')"
+            tmp_avail="$(df -Pm "${RUNNER_TEMP}" | awk 'NR==2 {print $4}')"
+            if [[ "$mnt_avail" =~ ^[0-9]+$ && "$tmp_avail" =~ ^[0-9]+$ ]] && (( mnt_avail > tmp_avail )); then
+              ws_base="/mnt/avb-ws"
+              out_base="/mnt/avb-out"
+            fi
+          fi
+          mkdir -p "$ws_base" "$out_base"
+          echo "AVB_WS_BASE=${ws_base}" >> "$GITHUB_ENV"
+          echo "AVB_OUT_BASE=${out_base}" >> "$GITHUB_ENV"
+          df -h "$ws_base"
+
+      - name: Build inside archlinux:latest container
+        run: |
+          set -euo pipefail
+          script_name="build.sh"
+          case "${IN_DISTRO}-${IN_OUTPUT}" in
+            arch-iso)          script_name="build.sh" ;;
+            arch-vm)           script_name="build-vm.sh" ;;
+            arch-removable)    script_name="build-removable.sh" ;;
+            cachyos-iso)       script_name="build-cachyos.sh" ;;
+            cachyos-vm)        script_name="build-cachyos-vm.sh" ;;
+            cachyos-removable) script_name="build-cachyos-removable.sh" ;;
+          esac
+
+          kern="$IN_KERNEL"
+          if [[ "$kern" == "auto" ]]; then
+            if [[ "$IN_DISTRO" == "cachyos" ]]; then
+              kern="$([[ "$IN_PROFILE" == "gaming" ]] && echo cachyos-deckify || echo cachyos)"
+            else
+              kern="linux"
+            fi
+          fi
+
+          paru_flag="--paru"
+          if [[ "$IN_PARU" == "disable" ]] || { [[ "$IN_PARU" == "auto" ]] && [[ "$IN_PROFILE" == "tiny" ]]; }; then
+            paru_flag="--no-paru"
+          fi
+
+          fw="$IN_FIRMWARE"
+          [[ "$fw" == "auto" ]] && fw="$([[ "$IN_OUTPUT" == "removable" ]] && echo hybrid || echo uefi)"
+
+          args=(
+            --advanced --no-interactive --ui=cli --no-color
+            "--arch=x86_64"
+            "--profile=${IN_PROFILE}"
+            "--kernel=${kern}"
+            "--security=${IN_SECURITY}"
+            "--locale=en_US.UTF-8"
+            "--keyboard-layout=us"
+            "$paru_flag"
+          )
+
+          if [[ "$IN_PROFILE" == "desktop" || "$IN_PROFILE" == "gaming" ]]; then
+            args+=(
+              "--desktop=${IN_DESKTOP}"
+              "--kde=${IN_KDE_TIER}"
+              "--nvidia=${IN_NVIDIA}"
+              "$([[ "$IN_FIREFOX" == "true" ]] && echo --firefox || echo --no-firefox)"
+              "$([[ "$IN_HELIUM" == "true" ]] && echo --helium || echo --no-helium)"
+            )
+            [[ "$IN_VMWARE" == "true" ]] && args+=(--vmware-workstation)
+          elif [[ "$IN_PROFILE" == "tiny" ]]; then
+            args+=("--tiny-firmware=${IN_TINY_FW}" "--network=networkd")
+          else
+            args+=("--network=networkd")
+          fi
+
+          [[ "$IN_OPENSSH" == "true" ]] && args+=(--openssh-server)
+
+          if [[ "$IN_OUTPUT" == "iso" ]]; then
+            comp="$IN_ISO_COMP"
+            [[ "$IN_PROFILE" == "tiny" && "$comp" == "zstd" ]] && comp="xz"
+            args+=("--comp=${comp}")
+          else
+            args+=("--firmware=${fw}" "--root-fs=${IN_ROOT_FS}" "--user-mode=deploy")
+            [[ -n "$IN_DISK_SIZE_GB" ]] && args+=("--disk-size=${IN_DISK_SIZE_GB}")
+            [[ "$IN_OUTPUT" == "vm" ]] && args+=("--formats=${IN_VM_FORMATS}")
+          fi
+
+          docker run --rm --privileged \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" \
+            -v "${AVB_WS_BASE}:/work" \
+            -v "${AVB_OUT_BASE}:/out" \
+            -v "/dev:/dev" \
+            -e "ARCHISO_BUILDER_WORKSPACE=/work" \
+            -e "AVB_OUTPUT_DIR=/out" \
+            -e "NO_CONFIRM=1" \
+            archlinux:latest \
+            bash -c '
+              set -euo pipefail
+              pacman-key --init
+              pacman-key --populate archlinux
+              pacman -Sy --noconfirm --needed bash arch-install-scripts sudo
+              cp -a /repo /tmp/repo-rw
+              exec "/tmp/repo-rw/scripts/'"${script_name}"'" "$@" -
+            ' _ "${args[@]}"
+
+      - name: Verify checksums and list outputs
+        run: |
+          set -euo pipefail
+          cd "${AVB_OUT_BASE}"
+          ls -lh
+          for f in *.sha256; do
+            [ -f "$f" ] && sha256sum -c "$f"
+          done
+
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.distro }}-${{ inputs.output }}-${{ inputs.profile }}
+          path: |
+            ${{ env.AVB_OUT_BASE }}/*.iso
+            ${{ env.AVB_OUT_BASE }}/*.xz
+            ${{ env.AVB_OUT_BASE }}/*.sha1
+            ${{ env.AVB_OUT_BASE }}/*.sha256
+          if-no-files-found: error
+          compression-level: 9
+          retention-days: ${{ inputs.retention_days }}

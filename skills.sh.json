@@ -1,0 +1,28 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "Local Build Orchestrator",
+      "description": "End-to-end local machine workflow for building Vanilla Arch Linux & CachyOS Live ISOs, compressed VM images (.img.xz), and removable USB images.",
+      "skills": [
+        "archiso-live-builder"
+      ]
+    },
+    {
+      "title": "Customization & Profiles",
+      "description": "Desktop environments, Wayland/X11 WMs, Gaming/SteamOS Deck Mode, Tiny Core CLI profile, GPU drivers, AUR (paru), and build hooks.",
+      "skills": [
+        "archiso-desktop-gaming-customizer",
+        "archiso-tiny-core-mode"
+      ]
+    },
+    {
+      "title": "Installers, Btrfs & Exports",
+      "description": "Offline CLI/TUI installer (install-system), Arch Calamares config, openSUSE-style Btrfs + Snapper, strict .img.xz exports, and archiso profile generation.",
+      "skills": [
+        "archiso-installer-and-btrfs"
+      ]
+    }
+  ]
+}

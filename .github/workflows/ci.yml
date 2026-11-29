@@ -1,0 +1,123 @@
+name: Shell Lint and CLI Smoke Tests
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "start-here.sh"
+      - "scripts/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/build-image.yml"
+      - ".github/workflows/build-tiny.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "start-here.sh"
+      - "scripts/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/build-image.yml"
+      - ".github/workflows/build-tiny.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Syntax check (bash -n)
+        run: |
+          bash -n start-here.sh scripts/lib/*.sh scripts/build*.sh scripts/cli-installer/install-system scripts/arch-apparmor-migrate
+
+      - name: Static analysis (shellcheck)
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y shellcheck
+          fi
+          jobs="$(nproc 2>/dev/null || echo 2)"
+          printf '%s\0' start-here.sh scripts/build*.sh scripts/cli-installer/install-system scripts/arch-apparmor-migrate \
+            | xargs -0 -n 1 -P "$jobs" shellcheck -x -P scripts
+          shellcheck -s bash -e SC2034 -x -P scripts/lib scripts/lib/*.sh
+
+      - name: YAML, Calamares parity, and config allowlist checks
+        run: |
+          python3 - <<'PY'
+          import re, yaml
+          from pathlib import Path
+
+          for wf in sorted(Path(".github/workflows").glob("*.yml")):
+              data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+              assert isinstance(data, dict) and "jobs" in data, f"Invalid workflow: {wf}"
+              triggers = data.get(True) or data.get("on") or {}
+              wd = triggers.get("workflow_dispatch") if isinstance(triggers, dict) else None
+              if isinstance(wd, dict) and isinstance(wd.get("inputs"), dict):
+                  assert len(wd["inputs"]) <= 25, f"{wf} exceeds GitHub Actions 25-input limit ({len(wd['inputs'])})"
+
+          base = Path("scripts/calamares")
+          s = yaml.safe_load((base / "settings.conf").read_text(encoding="utf-8"))
+          assert s.get("branding") == "arch"
+          for inst in s.get("instances", []):
+              assert (base / "modules" / inst["config"]).exists()
+          for conf in sorted((base / "modules").glob("*.conf")):
+              txt = conf.read_text(encoding="utf-8")
+              yaml.safe_load(txt)
+              non_comment = "\n".join(l for l in txt.splitlines() if not l.lstrip().startswith("#"))
+              assert "apt" not in non_comment.lower() or "pacman" in non_comment.lower()
+          bd = (base / "branding/arch/branding.desc").read_text(encoding="utf-8")
+          raw = yaml.safe_load(bd)
+          assert "@VERSION@" in raw["strings"]["version"] and "@CODENAME@" in raw["strings"]["shortVersion"]
+
+          def noncomment(p):
+              return [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+
+          cal_a = noncomment(Path("scripts/calamares/i18n/SUPPORTED"))
+          m = re.search(r'SUPPORTED_LOCALES="(.*?)"', Path("scripts/cli-installer/install-system").read_text(encoding="utf-8"), re.S)
+          assert [l.strip() for l in m.group(1).splitlines() if l.strip()] == cal_a
+
+          common_txt = Path("scripts/lib/common.sh").read_text(encoding="utf-8")
+          m_allow = re.search(r'case "\$key" in\s*(.*?)\n\s*;;', common_txt, re.S)
+          allow = set(re.findall(r'[A-Z_][A-Z0-9_]*', m_allow.group(1)))
+          cfg_keys = set(re.findall(r'^#\s*([A-Z_][A-Z0-9_]*)=', Path("scripts/build.cfg.example").read_text(encoding="utf-8"), re.M))
+          assert not (cfg_keys - allow), f"Missing allowlist keys: {sorted(cfg_keys - allow)}"
+
+          import json
+          skills_cfg = json.loads(Path("skills.sh.json").read_text(encoding="utf-8"))
+          skill_dirs = sorted(p.parent.name for p in Path("skills").glob("*/SKILL.md"))
+          grouped = [s for g in skills_cfg["groupings"] for s in g["skills"]]
+          assert set(grouped) == set(skill_dirs), f"skills.sh.json mismatch: {grouped} vs {skill_dirs}"
+          for md in Path("skills").glob("*/SKILL.md"):
+              parts = md.read_text(encoding="utf-8").split("---", 2)
+              fm = yaml.safe_load(parts[1])
+              assert fm["name"] == md.parent.name and len(fm["description"].strip()) > 20
+          print("YAML_PARITY_OK")
+          PY
+
+      - name: Help & validation smoke tests
+        run: |
+          ./start-here.sh --help >/dev/null
+          ./scripts/cli-installer/install-system --help >/dev/null
+          ./scripts/arch-apparmor-migrate --help >/dev/null
+          for s in scripts/build*.sh; do
+            "$s" --help >/dev/null
+          done
+
+          # Negative validation checks (no root/build needed; exit != 0 before setup_host)
+          ! ./scripts/build.sh --advanced --no-interactive --arch=arm64 - >/dev/null 2>&1
+          ! ./scripts/build.sh --advanced --no-interactive --security=selinux - >/dev/null 2>&1
+          ! ./scripts/build.sh --advanced --no-interactive --comp=lz4 - >/dev/null 2>&1
+          ! ./scripts/build-vm.sh --advanced --no-interactive --formats=vhd - >/dev/null 2>&1
+          ! ./scripts/build.sh --unknown-flag >/dev/null 2>&1
+          ! ./start-here.sh --distro=ubuntu >/dev/null 2>&1
+          ! ./start-here.sh --output=cloud >/dev/null 2>&1
