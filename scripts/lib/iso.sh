@@ -506,7 +506,7 @@ insmod fat
 insmod iso9660
 insmod all_video
 insmod font
-if loadfont "\${prefix}/fonts/unicode.pf2" ; then
+if loadfont /boot/grub/fonts/unicode.pf2 ; then
     set gfxmode="auto"
     terminal_input console
     terminal_output console
@@ -625,16 +625,19 @@ EOF
     rm -f /image/boot/grub/efiboot.img
     mkfs.fat -C -n ARCHISO_EFI /image/boot/grub/efiboot.img "$efiboot_kib" >/dev/null
     mcopy -s -i /image/boot/grub/efiboot.img /image/EFI '::/'
-    [[ -f /image/shellx64.efi ]] && mcopy -i /image/boot/grub/efiboot.img /image/shellx64.efi '::/'
+    if [[ -f /image/shellx64.efi ]]; then
+        mcopy -i /image/boot/grub/efiboot.img /image/shellx64.efi '::/'
+    fi
 
-    # Create BIOS El Torito + MBR core image using GRUB
+    # Create BIOS El Torito + MBR core image using GRUB (--themes="" keeps core.img well under 0x78000)
     grub-mkstandalone \
         --format=i386-pc \
         --output=/image/boot/grub/core.img \
-        --install-modules="linux16 linux normal iso9660 biosdisk memdisk search search_fs_file search_fs_uuid search_label tar ls all_video font gfxterm png" \
-        --modules="linux16 linux normal iso9660 biosdisk search search_fs_file" \
+        --install-modules="linux16 linux normal iso9660 biosdisk memdisk part_gpt part_msdos fat ext2 search search_fs_file search_fs_uuid search_label regexp echo halt reboot tar ls all_video font gfxterm png" \
+        --modules="linux16 linux normal iso9660 biosdisk part_gpt part_msdos search search_fs_file regexp" \
         --locales="" \
         --fonts="" \
+        --themes="" \
         "boot/grub/grub.cfg=${grub_embed_cfg}"
     cat /usr/lib/grub/i386-pc/cdboot.img /image/boot/grub/core.img > /image/boot/grub/bios.img
     rm -f "$grub_embed_cfg"
