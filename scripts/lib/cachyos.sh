@@ -15,8 +15,10 @@ CACHYOS_KEY_ID="F3B607488DB35A47"
 function cachyos_write_mirrorlist() {
     local dest="${1:-/etc/pacman.d/cachyos-mirrorlist}"
     mkdir -p "$(dirname "$dest")"
-    if [[ -r /etc/pacman.d/cachyos-mirrorlist ]]; then
-        cp -f /etc/pacman.d/cachyos-mirrorlist "$dest"
+    if [[ -r /etc/pacman.d/cachyos-mirrorlist ]] && grep -qE '^[[:space:]]*Server[[:space:]]*=' /etc/pacman.d/cachyos-mirrorlist; then
+        if [[ ! -e "$dest" ]] || [[ ! /etc/pacman.d/cachyos-mirrorlist -ef "$dest" ]]; then
+            cp -f /etc/pacman.d/cachyos-mirrorlist "$dest"
+        fi
         return 0
     fi
     cat <<'EOF' > "$dest"

@@ -170,5 +170,5 @@ jobs:
             ${{ env.OUT_BASE }}/*.sha1
             ${{ env.OUT_BASE }}/*.sha256
           if-no-files-found: error
-          compression-level: 9
+          compression-level: 0
           retention-days: ${{ inputs.retention_days }}
