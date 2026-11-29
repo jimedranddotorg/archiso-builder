@@ -219,7 +219,7 @@ jobs:
               out_base="/mnt/avb-out"
             fi
           fi
-          mkdir -p "$ws_base" "$out_base"
+          mkdir -p "$ws_base" "${ws_base}/pkg-cache" "$out_base"
           echo "AVB_WS_BASE=${ws_base}" >> "$GITHUB_ENV"
           echo "AVB_OUT_BASE=${out_base}" >> "$GITHUB_ENV"
           df -h "$ws_base"
@@ -295,6 +295,7 @@ jobs:
           docker run --rm --privileged \
             -v "${GITHUB_WORKSPACE}:/repo:ro" \
             -v "${AVB_WS_BASE}:/work" \
+            -v "${AVB_WS_BASE}/pkg-cache:/var/cache/pacman/pkg" \
             -v "${AVB_OUT_BASE}:/out" \
             -v "/dev:/dev" \
             -e "ARCHISO_BUILDER_WORKSPACE=/work" \

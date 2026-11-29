@@ -384,9 +384,10 @@ function detach_image_loop() {
     sync || true
     if [[ -n "${IMG_MOUNT_DIR:-}" ]]; then
         local _mp
-        for _mp in "$IMG_MOUNT_DIR/dev/pts" "$IMG_MOUNT_DIR/dev" "$IMG_MOUNT_DIR/proc" \
-                   "$IMG_MOUNT_DIR/sys" "$IMG_MOUNT_DIR/run" "$IMG_MOUNT_DIR/boot/efi" \
-                   "$IMG_MOUNT_DIR/.snapshots" "$IMG_MOUNT_DIR/var/log" "$IMG_MOUNT_DIR/var/cache" \
+        for _mp in "$IMG_MOUNT_DIR/dev/pts" "$IMG_MOUNT_DIR/dev/shm" "$IMG_MOUNT_DIR/dev" \
+                   "$IMG_MOUNT_DIR/proc" "$IMG_MOUNT_DIR/sys" "$IMG_MOUNT_DIR/run" \
+                   "$IMG_MOUNT_DIR/boot/efi" "$IMG_MOUNT_DIR/.snapshots" \
+                   "$IMG_MOUNT_DIR/var/log" "$IMG_MOUNT_DIR/var/cache" \
                    "$IMG_MOUNT_DIR/home" "$IMG_MOUNT_DIR"; do
             if mountpoint -q "$_mp" 2>/dev/null; then
                 host_priv umount "$_mp" 2>/dev/null || host_priv umount -l "$_mp" 2>/dev/null || true
@@ -649,6 +650,8 @@ function setup_opensuse_btrfs_layout() {
 function build_disk_image() {
     echo "=====> running build_disk_image (kind=${AVB_IMAGE_KIND}, root_fs=${TARGET_ROOT_FS:-ext4}) ..."
 
+    unmount_package_cache || true
+    chroot_exit_teardown || true
     local def_sz def_fw
     def_sz="$(disk_image_default_size_gb)"
     def_fw="$(disk_image_default_firmware)"
@@ -708,6 +711,18 @@ function build_disk_image() {
     fi
     host_priv partprobe "$IMG_LOOP_DEV" 2>/dev/null || true
     command -v udevadm &>/dev/null && { host_priv udevadm settle 2>/dev/null || true; }
+    local _part_try
+    for _part_try in 1 2 3 4 5 6 7 8 9 10; do
+        if [[ -b "$p_esp" && -b "$p_swap" && -b "$p_root" ]]; then
+            break
+        fi
+        host_priv partprobe "$IMG_LOOP_DEV" 2>/dev/null || true
+        sleep 0.3
+    done
+    if [[ ! -b "$p_esp" || ! -b "$p_swap" || ! -b "$p_root" ]]; then
+        ui_err "Loop partition devices (${p_esp}, ${p_swap}, ${p_root}) did not appear after partitioning ${IMG_LOOP_DEV}."
+        exit 1
+    fi
 
     echo "=====> creating filesystems (ESP ${esp_mib} MB, swap $((swap_mib / 1024)) GB, root=${root_fs}) ..."
     host_priv mkfs.vfat -F 32 -n ESP "$p_esp"
@@ -753,11 +768,15 @@ EOF
 
     host_priv ln -sf /run/systemd/resolve/stub-resolv.conf "$IMG_MOUNT_DIR/etc/resolv.conf"
 
+    host_priv mkdir -p "$IMG_MOUNT_DIR"/{dev,dev/pts,dev/shm,proc,sys,run}
     host_priv mount --bind /dev "$IMG_MOUNT_DIR/dev"
-    host_priv mount --bind /dev/pts "$IMG_MOUNT_DIR/dev/pts"
-    host_priv mount -t proc proc "$IMG_MOUNT_DIR/proc"
-    host_priv mount -t sysfs sysfs "$IMG_MOUNT_DIR/sys"
+    host_priv mount --make-private "$IMG_MOUNT_DIR/dev"
+    host_priv mount -t devpts -o mode=0620,gid=5,nosuid,noexec devpts "$IMG_MOUNT_DIR/dev/pts"
+    host_priv mount -t tmpfs -o mode=1777,nosuid,nodev shm "$IMG_MOUNT_DIR/dev/shm"
+    host_priv mount -t proc -o nosuid,noexec,nodev proc "$IMG_MOUNT_DIR/proc"
+    host_priv mount -t sysfs -o nosuid,noexec,nodev sys "$IMG_MOUNT_DIR/sys"
     host_priv mount --bind /run "$IMG_MOUNT_DIR/run"
+    host_priv mount --make-private "$IMG_MOUNT_DIR/run"
 
     if [[ "${TARGET_NETWORK_STACK:-networkd}" == "networkd" ]]; then
         in_target systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1 || true
@@ -775,7 +794,9 @@ EOF
     # Configure openSUSE-style Snapper + grub-btrfs inside Btrfs image
     if [[ "$root_fs" == "btrfs" && "${TARGET_BTRFS_SNAPSHOTS:-1}" == "1" ]] && in_target pacman -Qq snapper >/dev/null 2>&1; then
         echo "=====> Configuring Snapper & grub-btrfs on Btrfs root ..."
-        in_target umount /.snapshots 2>/dev/null || true
+        if mountpoint -q "$IMG_MOUNT_DIR/.snapshots" 2>/dev/null; then
+            host_priv umount "$IMG_MOUNT_DIR/.snapshots" 2>/dev/null || host_priv umount -l "$IMG_MOUNT_DIR/.snapshots" 2>/dev/null || true
+        fi
         host_priv rmdir "$IMG_MOUNT_DIR/.snapshots" 2>/dev/null || true
         in_target snapper --no-dbus -c root create-config / || true
         in_target btrfs subvolume delete /.snapshots 2>/dev/null || true

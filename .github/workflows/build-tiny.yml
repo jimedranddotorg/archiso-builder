@@ -106,7 +106,7 @@ jobs:
             ws_base="${RUNNER_TEMP}/avb-tiny-ws-${{ matrix.distro }}"
             out_base="${RUNNER_TEMP}/avb-tiny-out-${{ matrix.distro }}"
           fi
-          mkdir -p "$ws_base" "$out_base"
+          mkdir -p "$ws_base" "${ws_base}/pkg-cache" "$out_base"
           echo "WS_BASE=${ws_base}" >> "$GITHUB_ENV"
           echo "OUT_BASE=${out_base}" >> "$GITHUB_ENV"
 
@@ -133,6 +133,7 @@ jobs:
           docker run --rm --privileged \
             -v "${GITHUB_WORKSPACE}:/repo:ro" \
             -v "${WS_BASE}:/work" \
+            -v "${WS_BASE}/pkg-cache:/var/cache/pacman/pkg" \
             -v "${OUT_BASE}:/out" \
             -v "/dev:/dev" \
             -e "ARCHISO_BUILDER_WORKSPACE=/work" \

@@ -1266,16 +1266,16 @@ function mount_package_cache() {
 
     ui_info "Bind-mounting Pacman package cache: $cache_dir"
     host_priv mount --bind "$cache_dir" "$chroot_pkg_cache"
+    host_priv mount --make-private "$chroot_pkg_cache"
     PKG_CACHE_MOUNTED=1
 }
 
 function unmount_package_cache() {
-    if [[ "$PKG_CACHE_MOUNTED" -eq 0 ]]; then
-        return 0
-    fi
-    local chroot_pkg_cache="$WORKSPACE_CHROOT/var/cache/pacman/pkg"
-    if mountpoint -q "$chroot_pkg_cache" 2>/dev/null; then
-        host_priv umount -l "$chroot_pkg_cache" 2>/dev/null || true
+    if [[ -n "${WORKSPACE_CHROOT:-}" ]]; then
+        local chroot_pkg_cache="$WORKSPACE_CHROOT/var/cache/pacman/pkg"
+        if mountpoint -q "$chroot_pkg_cache" 2>/dev/null; then
+            host_priv umount "$chroot_pkg_cache" 2>/dev/null || host_priv umount -l "$chroot_pkg_cache" 2>/dev/null || true
+        fi
     fi
     PKG_CACHE_MOUNTED=0
 }
@@ -1285,6 +1285,8 @@ function ensure_workspace_root() {
 }
 
 function clean_workspace() {
+    unmount_package_cache || true
+    chroot_exit_teardown || true
     if [[ -e "${WORKSPACE_DIR:-}" ]]; then
         echo "=====> removing workspace ..."
         host_priv rm -rf "$WORKSPACE_DIR"
@@ -1292,26 +1294,56 @@ function clean_workspace() {
 }
 
 function chroot_enter_setup() {
-    host_priv mkdir -p "$WORKSPACE_CHROOT"/{dev,dev/pts,proc,sys,run,etc}
-    host_priv mount --bind /dev "$WORKSPACE_CHROOT/dev"
-    host_priv mount --bind /run "$WORKSPACE_CHROOT/run"
-    host_priv chroot "$WORKSPACE_CHROOT" mount none -t proc /proc
-    host_priv chroot "$WORKSPACE_CHROOT" mount none -t sysfs /sys
-    host_priv chroot "$WORKSPACE_CHROOT" mount none -t devpts /dev/pts
+    host_priv mkdir -p "$WORKSPACE_CHROOT"
+    if ! mountpoint -q "$WORKSPACE_CHROOT" 2>/dev/null; then
+        # Make chroot directory a mountpoint so tools inside chroot (pacman CheckSpace,
+        # findmnt, grub-probe) see '/' in /proc/self/mounts (per arch-chroot(8)).
+        host_priv mount --bind "$WORKSPACE_CHROOT" "$WORKSPACE_CHROOT"
+        host_priv mount --make-private "$WORKSPACE_CHROOT"
+    fi
+    host_priv mkdir -p "$WORKSPACE_CHROOT"/{dev,dev/pts,dev/shm,proc,sys,run,tmp,etc}
+    if ! mountpoint -q "$WORKSPACE_CHROOT/dev" 2>/dev/null; then
+        host_priv mount --bind /dev "$WORKSPACE_CHROOT/dev"
+        host_priv mount --make-private "$WORKSPACE_CHROOT/dev"
+    fi
+    if ! mountpoint -q "$WORKSPACE_CHROOT/dev/pts" 2>/dev/null; then
+        host_priv mount -t devpts -o mode=0620,gid=5,nosuid,noexec devpts "$WORKSPACE_CHROOT/dev/pts"
+    fi
+    if ! mountpoint -q "$WORKSPACE_CHROOT/dev/shm" 2>/dev/null; then
+        host_priv mount -t tmpfs -o mode=1777,nosuid,nodev shm "$WORKSPACE_CHROOT/dev/shm"
+    fi
+    if ! mountpoint -q "$WORKSPACE_CHROOT/run" 2>/dev/null; then
+        host_priv mount --bind /run "$WORKSPACE_CHROOT/run"
+        host_priv mount --make-private "$WORKSPACE_CHROOT/run"
+    fi
+    if ! mountpoint -q "$WORKSPACE_CHROOT/proc" 2>/dev/null; then
+        host_priv mount -t proc -o nosuid,noexec,nodev proc "$WORKSPACE_CHROOT/proc"
+    fi
+    if ! mountpoint -q "$WORKSPACE_CHROOT/sys" 2>/dev/null; then
+        host_priv mount -t sysfs -o nosuid,noexec,nodev,ro sys "$WORKSPACE_CHROOT/sys"
+    fi
+    host_priv chmod 1777 "$WORKSPACE_CHROOT/tmp" "$WORKSPACE_CHROOT/dev/shm" 2>/dev/null || true
     if [[ -r /etc/resolv.conf ]]; then
-        host_priv cp -L /etc/resolv.conf "$WORKSPACE_CHROOT/etc/resolv.conf" 2>/dev/null || true
+        host_priv cp --remove-destination -L /etc/resolv.conf "$WORKSPACE_CHROOT/etc/resolv.conf" 2>/dev/null || true
     fi
 }
 
 function chroot_exit_teardown() {
     [[ -z "${WORKSPACE_CHROOT:-}" ]] && return 0
     local _mp _rc
-    for _mp in "$WORKSPACE_CHROOT/dev/pts" "$WORKSPACE_CHROOT/proc" "$WORKSPACE_CHROOT/sys" "$WORKSPACE_CHROOT/run" "$WORKSPACE_CHROOT/dev"; do
+    for _mp in \
+        "$WORKSPACE_CHROOT/dev/pts" \
+        "$WORKSPACE_CHROOT/dev/shm" \
+        "$WORKSPACE_CHROOT/proc" \
+        "$WORKSPACE_CHROOT/sys" \
+        "$WORKSPACE_CHROOT/run" \
+        "$WORKSPACE_CHROOT/dev" \
+        "$WORKSPACE_CHROOT"; do
         if mountpoint -q "$_mp" 2>/dev/null; then
             _rc=0
-            host_priv umount -l "$_mp" 2>/dev/null || _rc=$?
+            host_priv umount "$_mp" 2>/dev/null || host_priv umount -l "$_mp" 2>/dev/null || _rc=$?
             if [[ $_rc -ne 0 ]]; then
-                echo "  WARN  umount -l '$_mp' failed (exit $_rc); mount may be stale" >&2
+                echo "  WARN  umount '$_mp' failed (exit $_rc); mount may be stale" >&2
             fi
         fi
     done
@@ -1325,8 +1357,8 @@ function host_abort_cleanup() {
     if declare -F detach_image_loop >/dev/null 2>&1; then
         detach_image_loop || true
     fi
-    chroot_exit_teardown || true
     unmount_package_cache || true
+    chroot_exit_teardown || true
     if [[ "${ADVANCED_MODE:-0}" == "1" ]]; then
         echo "=====> [advanced] Workspace preserved at: ${WORKSPACE_DIR:-unknown}" >&2
         echo "=====> [advanced] Re-run individual stages (e.g. run_chroot) to continue." >&2
@@ -1669,6 +1701,10 @@ function finish_up() {
     echo "=====> finish_up"
 
     remove_aur_builder_user
+    if command -v gpgconf >/dev/null 2>&1 && [[ -d /etc/pacman.d/gnupg ]]; then
+        gpgconf --homedir /etc/pacman.d/gnupg --kill all 2>/dev/null || true
+    fi
+    rm -f /etc/pacman.d/gnupg/S.gpg-agent* /etc/pacman.d/gnupg/S.dirmngr* 2>/dev/null || true
     rm -f /etc/ssh/ssh_host_*
     printf 'uninitialized\n' > /etc/machine-id
     chmod 0444 /etc/machine-id

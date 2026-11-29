@@ -2054,6 +2054,7 @@ mount_target_runtime() {
         mount -t efivarfs efivarfs "$TARGET_ROOT/sys/firmware/efi/efivars" 2>/dev/null && MOUNT_POINTS+=("$TARGET_ROOT/sys/firmware/efi/efivars") || true
     fi
     mount --bind /dev "$TARGET_ROOT/dev";      MOUNT_POINTS+=("$TARGET_ROOT/dev")
+    mount --make-private "$TARGET_ROOT/dev" 2>/dev/null || true
     mkdir -p "$TARGET_ROOT/dev/pts"
     mount -t devpts devpts "$TARGET_ROOT/dev/pts" 2>/dev/null && MOUNT_POINTS+=("$TARGET_ROOT/dev/pts") || true
     mount -t tmpfs tmpfs "$TARGET_ROOT/run";   MOUNT_POINTS+=("$TARGET_ROOT/run")

@@ -103,7 +103,7 @@ _avb_run_in_docker_arch() {
     done < <(env)
 
     exec docker "${docker_args[@]}" "${AVB_CONTAINER_IMAGE:-archlinux:latest}" \
-        bash -c 'pacman -Sy --noconfirm --needed bash && exec /workspace-repo/start-here.sh "$@"' _ "$@"
+        bash -c 'if [ ! -f /etc/pacman.d/gnupg/trustdb.gpg ]; then pacman-key --init && pacman-key --populate archlinux; fi; pacman -Sy --noconfirm --needed bash && exec /workspace-repo/start-here.sh "$@"' _ "$@"
 }
 
 for arg in "$@"; do

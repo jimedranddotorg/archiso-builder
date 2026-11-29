@@ -454,9 +454,13 @@ EOF
     if [[ -f /boot/memtest86+/memtest86x64.efi ]]; then
         cp -f /boot/memtest86+/memtest86x64.efi /image/boot/memtest86+/memtest86x64.efi
     fi
-    if [[ -f /usr/share/edk2-shell/x64/Shell_Full.efi ]]; then
-        cp -f /usr/share/edk2-shell/x64/Shell_Full.efi /image/shellx64.efi
-    fi
+    local _sh
+    for _sh in /usr/share/edk2-shell/x64/Shell_Full.efi /usr/share/edk2-shell/x64/Shell.efi; do
+        if [[ -f "$_sh" ]]; then
+            cp -f "$_sh" /image/shellx64.efi
+            break
+        fi
+    done
 
     # Version, package list & search UUID marker (official archiso convention)
     printf '%s\n' "${ISO_VERSION_DATE}" > "/image/${install_dir}/version"
@@ -469,11 +473,21 @@ EOF
     fi
 
     local live_params="archisobasedir=${install_dir} archisosearchuuid=${iso_uuid} ${extra_kparams} quiet"
-    local tiny_toram_entry=""
+    local toram_entry=""
     if is_tiny_profile; then
-        tiny_toram_entry="$(cat <<TORAM_EOF
+        toram_entry="$(cat <<TORAM_EOF
 
-menuentry "${GRUB_LIVEBOOT_LABEL} (Tiny Core RAM Mode — copytoram)" {
+menuentry "${GRUB_LIVEBOOT_LABEL} (Tiny Core RAM Mode — copytoram)" --class arch --class gnu-linux --class gnu --class os {
+    set gfxpayload=keep
+    linux /${install_dir}/boot/${arch}/vmlinuz-${pkgbase} archisobasedir=${install_dir} archisosearchuuid=${iso_uuid} copytoram=y ${extra_kparams} quiet
+    initrd${ucode_line} /${install_dir}/boot/${arch}/initramfs-${pkgbase}.img
+}
+TORAM_EOF
+)"
+    else
+        toram_entry="$(cat <<TORAM_EOF
+
+menuentry "${GRUB_LIVEBOOT_LABEL} (Copy to RAM / copytoram)" --class arch --class gnu-linux --class gnu --class os {
     set gfxpayload=keep
     linux /${install_dir}/boot/${arch}/vmlinuz-${pkgbase} archisobasedir=${install_dir} archisosearchuuid=${iso_uuid} copytoram=y ${extra_kparams} quiet
     initrd${ucode_line} /${install_dir}/boot/${arch}/initramfs-${pkgbase}.img
@@ -504,13 +518,7 @@ menuentry "${GRUB_LIVEBOOT_LABEL}" --class arch --class gnu-linux --class gnu --
     linux /${install_dir}/boot/${arch}/vmlinuz-${pkgbase} ${live_params}
     initrd${ucode_line} /${install_dir}/boot/${arch}/initramfs-${pkgbase}.img
 }
-${tiny_toram_entry}
-
-menuentry "${GRUB_LIVEBOOT_LABEL} (Copy to RAM / copytoram)" --class arch --class gnu-linux --class gnu --class os {
-    set gfxpayload=keep
-    linux /${install_dir}/boot/${arch}/vmlinuz-${pkgbase} archisobasedir=${install_dir} archisosearchuuid=${iso_uuid} copytoram=y ${extra_kparams} quiet
-    initrd${ucode_line} /${install_dir}/boot/${arch}/initramfs-${pkgbase}.img
-}
+${toram_entry}
 
 if [ "\${grub_platform}" = "efi" -a -f "/boot/memtest86+/memtest86x64.efi" ]; then
     menuentry "Run Memtest86+ (RAM test - UEFI)" {
@@ -657,6 +665,8 @@ function fix_iso_output_ownership() {
 function build_iso() {
     echo "=====> running build_iso (arch=${TARGET_ARCH:-x86_64}, comp=${TARGET_ISO_COMP:-zstd}) ..."
 
+    unmount_package_cache || true
+    chroot_exit_teardown || true
     local arch="${TARGET_ARCH:-x86_64}"
     ensure_workspace_root
     host_priv rm -rf "$WORKSPACE_IMAGE"

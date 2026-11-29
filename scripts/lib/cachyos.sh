@@ -36,8 +36,15 @@ function cachyos_bootstrap_host_keys() {
         fi
     fi
     echo "=====> Importing CachyOS PGP key (${CACHYOS_KEY_ID}) into host keyring ..."
-    host_priv pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keyserver.ubuntu.com || \
-        host_priv pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keys.openpgp.org
+    if ! host_priv pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keyserver.ubuntu.com && \
+       ! host_priv pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keys.openpgp.org; then
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x${CACHYOS_KEY_FPR}" \
+                | host_priv pacman-key --add -
+        else
+            return 1
+        fi
+    fi
     host_priv pacman-key --lsign-key "$CACHYOS_KEY_ID"
 }
 
@@ -48,16 +55,22 @@ function cachyos_setup_target_keyring_and_repo() {
 
     if [[ -f /usr/share/pacman/keyrings/cachyos.gpg ]]; then
         pacman-key --add /usr/share/pacman/keyrings/cachyos.gpg >/dev/null 2>&1 || true
-    else
-        pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keyserver.ubuntu.com >/dev/null 2>&1 || \
-            pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keys.openpgp.org >/dev/null 2>&1 || true
+    elif ! pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keyserver.ubuntu.com >/dev/null 2>&1 && \
+         ! pacman-key --recv-keys "$CACHYOS_KEY_ID" --keyserver hkps://keys.openpgp.org >/dev/null 2>&1; then
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x${CACHYOS_KEY_FPR}" \
+                | pacman-key --add - >/dev/null 2>&1 || true
+        fi
     fi
     pacman-key --lsign-key "$CACHYOS_KEY_ID" >/dev/null 2>&1 || true
 
     # Install cachyos-keyring & cachyos-mirrorlist packages when reachable so
     # installed systems stay synchronized with upstream key rotations.
-    pacman -Sy --noconfirm --needed cachyos-keyring cachyos-mirrorlist || \
+    pacman -Sy --noconfirm --needed --overwrite 'etc/pacman.d/cachyos-mirrorlist' cachyos-keyring cachyos-mirrorlist || \
         echo "  WARN  Could not install cachyos-keyring/cachyos-mirrorlist package; keeping imported key." >&2
+    if [[ ! -s /etc/pacman.d/cachyos-mirrorlist ]] || ! grep -qE '^[[:space:]]*Server[[:space:]]*=' /etc/pacman.d/cachyos-mirrorlist; then
+        cachyos_write_mirrorlist /etc/pacman.d/cachyos-mirrorlist
+    fi
     if [[ -f /usr/share/pacman/keyrings/cachyos.gpg ]]; then
         pacman-key --populate archlinux cachyos >/dev/null 2>&1 || pacman-key --populate cachyos >/dev/null 2>&1 || true
     fi
