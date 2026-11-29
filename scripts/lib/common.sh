@@ -444,7 +444,7 @@ function target_needs_cachyos_repo() {
 
 OBS_JIM_KEY_FPR="91F717DA7E7FF8534267DA07A49FE48E5672212E"
 OBS_JIM_KEY_ID="A49FE48E5672212E"
-OBS_JIM_KEY_URL="https://download.opensuse.org/repositories/home:/jimed-rand:/archlinux/Arch/x86_64/home_jimed-rand_archlinux_Arch.key"
+OBS_JIM_KEY_URL="https://downloadcontent.opensuse.org/repositories/home:/jimed-rand:/archlinux/Arch/x86_64/home_jimed-rand_archlinux_Arch.key"
 
 function target_needs_obs_jim_repo() {
     [[ "${TARGET_OBS_JIM_REPO:-0}" == "1" || "${TARGET_VMWARE_WORKSTATION:-0}" == "1" ]]
@@ -563,6 +563,7 @@ EOF
             cat <<'EOF'
 
 [home_jimed-rand_archlinux_Arch]
+Server = https://downloadcontent.opensuse.org/repositories/home:/jimed-rand:/archlinux/Arch/x86_64/
 Server = https://download.opensuse.org/repositories/home:/jimed-rand:/archlinux/Arch/x86_64/
 SigLevel = Optional TrustAll
 EOF
