@@ -442,8 +442,35 @@ function target_needs_cachyos_repo() {
     return 1
 }
 
+OBS_JIM_KEY_FPR="91F717DA7E7FF8534267DA07A49FE48E5672212E"
+OBS_JIM_KEY_ID="A49FE48E5672212E"
+OBS_JIM_KEY_URL="https://download.opensuse.org/repositories/home:/jimed-rand:/archlinux/Arch/x86_64/home_jimed-rand_archlinux_Arch.key"
+
 function target_needs_obs_jim_repo() {
     [[ "${TARGET_OBS_JIM_REPO:-0}" == "1" || "${TARGET_VMWARE_WORKSTATION:-0}" == "1" ]]
+}
+
+function obs_jim_bootstrap_host_keys() {
+    if pacman-key --list-keys "$OBS_JIM_KEY_FPR" >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "=====> Importing home:jimed-rand OBS PGP key (${OBS_JIM_KEY_ID}) into host keyring ..."
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$OBS_JIM_KEY_URL" | host_priv pacman-key --add -
+    else
+        host_priv pacman-key --recv-keys "$OBS_JIM_KEY_FPR" --keyserver hkps://keyserver.ubuntu.com
+    fi
+    host_priv pacman-key --lsign-key "$OBS_JIM_KEY_FPR"
+}
+
+function obs_jim_setup_target_keyring() {
+    echo "=====> home:jimed-rand OBS: configuring keyring inside target ..."
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$OBS_JIM_KEY_URL" | pacman-key --add - >/dev/null
+    else
+        pacman-key --recv-keys "$OBS_JIM_KEY_FPR" --keyserver hkps://keyserver.ubuntu.com >/dev/null
+    fi
+    pacman-key --lsign-key "$OBS_JIM_KEY_FPR" >/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -1529,6 +1556,9 @@ function setup_host() {
     if target_needs_cachyos_repo; then
         cachyos_bootstrap_host_keys
     fi
+    if target_needs_obs_jim_repo; then
+        obs_jim_bootstrap_host_keys
+    fi
 
     if [[ "${ADVANCED_MODE:-0}" == "1" ]] && [[ -d "$WORKSPACE_CHROOT" ]]; then
         echo "=====> [advanced] Reusing existing workspace: $WORKSPACE_DIR"
@@ -1689,6 +1719,9 @@ function chroot_prepare() {
     pacman-key --populate archlinux >/dev/null 2>&1 || true
     if target_needs_cachyos_repo; then
         cachyos_setup_target_keyring_and_repo
+    fi
+    if target_needs_obs_jim_repo; then
+        obs_jim_setup_target_keyring
     fi
 
     pacman -Sy --noconfirm
