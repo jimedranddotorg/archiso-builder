@@ -1799,14 +1799,14 @@ EOF
     chmod 0755 "$prof_dir/profiledef.sh"
 
     cat <<'EOF' > "$prof_dir/airootfs/etc/mkinitcpio.conf.d/archiso.conf"
-HOOKS=(base udev microcode modconf kms memdisk archiso archiso_loop_mnt archiso_pxe_common archiso_pxe_nbd archiso_pxe_http archiso_pxe_nfs block filesystems keyboard)
+HOOKS=(base udev microcode modconf kms archiso archiso_loop_mnt archiso_pxe_common archiso_pxe_nbd archiso_pxe_http archiso_pxe_nfs block filesystems keyboard)
 COMPRESSION="zstd"
 EOF
 
     if [[ -d "${WORKSPACE_CHROOT:-}" ]] && pacman -Q --sysroot "$WORKSPACE_CHROOT" >/dev/null 2>&1; then
         pacman -Qq --sysroot "$WORKSPACE_CHROOT" > "$prof_dir/packages.x86_64"
     else
-        printf '%s\n' base "$TARGET_KERNEL_PACKAGE" linux-firmware mkinitcpio mkinitcpio-archiso grub efibootmgr archinstall > "$prof_dir/packages.x86_64"
+        printf '%s\n' base "$TARGET_KERNEL_PACKAGE" linux-firmware mkinitcpio mkinitcpio-archiso mkinitcpio-nfs-utils nbd pv grub efibootmgr archinstall > "$prof_dir/packages.x86_64"
     fi
 
     if [[ -n "${WORKSPACE_IMAGE:-}" && -f "${WORKSPACE_IMAGE}/boot/grub/grub.cfg" ]]; then

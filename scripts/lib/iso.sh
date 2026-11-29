@@ -277,6 +277,7 @@ function install_pkg() {
     local -a live_pkgs=(
         mkinitcpio
         mkinitcpio-archiso
+        pv
         archinstall
         arch-install-scripts
         grub
@@ -294,6 +295,8 @@ function install_pkg() {
 
     if ! is_tiny_profile; then
         live_pkgs+=(
+            mkinitcpio-nfs-utils
+            nbd
             erofs-utils
             btrfs-progs
             xfsprogs
@@ -403,13 +406,13 @@ function build_image() {
     install -d /etc/mkinitcpio.conf.d
     if is_tiny_profile; then
         cat <<'EOF' > /etc/mkinitcpio.conf.d/archiso.conf
-HOOKS=(base udev modconf kms memdisk archiso archiso_loop_mnt block filesystems keyboard)
+HOOKS=(base udev modconf kms archiso archiso_loop_mnt block filesystems keyboard)
 COMPRESSION="xz"
 COMPRESSION_OPTIONS=(-9e)
 EOF
     else
         cat <<'EOF' > /etc/mkinitcpio.conf.d/archiso.conf
-HOOKS=(base udev microcode modconf kms memdisk archiso archiso_loop_mnt archiso_pxe_common archiso_pxe_nbd archiso_pxe_http archiso_pxe_nfs block filesystems keyboard)
+HOOKS=(base udev microcode modconf kms archiso archiso_loop_mnt archiso_pxe_common archiso_pxe_nbd archiso_pxe_http archiso_pxe_nfs block filesystems keyboard)
 COMPRESSION="zstd"
 EOF
     fi
