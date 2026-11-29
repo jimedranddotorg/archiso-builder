@@ -283,21 +283,21 @@ while true; do
     case "${choice,,}" in
         1|s)
             read -r -p "Search query: " q || continue
-            [[ -n "$q" ]] && tce-load -s "$q" | ${PAGER:-less -R}
+            if [[ -n "$q" ]]; then tce-load -s "$q" | ${PAGER:-less -R}; fi
             ;;
         2|i)
             read -r -p "Package name(s) to install: " pkgs || continue
             # shellcheck disable=SC2086
-            [[ -n "$pkgs" ]] && tce-load -wi $pkgs
+            if [[ -n "$pkgs" ]]; then tce-load -wi $pkgs; fi
             ;;
         3|w)
             read -r -p "Package name(s) to download: " pkgs || continue
             # shellcheck disable=SC2086
-            [[ -n "$pkgs" ]] && tce-load -w $pkgs
+            if [[ -n "$pkgs" ]]; then tce-load -w $pkgs; fi
             ;;
         4|p)
             read -r -p "Package name to inspect: " pkg || continue
-            [[ -n "$pkg" ]] && pacman -Si "$pkg" | ${PAGER:-less -R}
+            if [[ -n "$pkg" ]]; then pacman -Si "$pkg" | ${PAGER:-less -R}; fi
             ;;
         5|l)
             tce-load -l

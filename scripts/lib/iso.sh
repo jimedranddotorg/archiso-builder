@@ -649,7 +649,9 @@ function write_iso_hashes() {
 function fix_iso_output_ownership() {
     local owner=""
     if [[ "$(id -u)" -eq 0 ]]; then
-        [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]] && owner="$SUDO_USER"
+        if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+            owner="$SUDO_USER"
+        fi
     else
         owner="$(id -un)"
     fi
@@ -768,7 +770,7 @@ function build_iso() {
 
     write_iso_hashes
     fix_iso_output_ownership
-    [[ "${ADVANCED_MODE:-0}" != "1" ]] && clean_workspace
+    if [[ "${ADVANCED_MODE:-0}" != "1" ]]; then clean_workspace; fi
 }
 
 function iso_print_build_result() {

@@ -758,12 +758,16 @@ function install_gpu_graphics_stack() {
         open)
             echo "=====> NVIDIA drivers: nvidia-open-dkms + nvidia-utils"
             pacman -S --noconfirm --needed "${TARGET_KERNEL_PACKAGE}-headers" nvidia-open-dkms nvidia-utils
-            [[ "${TARGET_MULTILIB:-1}" == "1" ]] && pacman_install_available "NVIDIA 32-bit" lib32-nvidia-utils
+            if [[ "${TARGET_MULTILIB:-1}" == "1" ]]; then
+                pacman_install_available "NVIDIA 32-bit" lib32-nvidia-utils
+            fi
             ;;
         proprietary)
             echo "=====> NVIDIA drivers: nvidia-dkms + nvidia-utils"
             pacman_install_available "NVIDIA proprietary" "${TARGET_KERNEL_PACKAGE}-headers" nvidia-dkms nvidia-utils
-            [[ "${TARGET_MULTILIB:-1}" == "1" ]] && pacman_install_available "NVIDIA 32-bit" lib32-nvidia-utils
+            if [[ "${TARGET_MULTILIB:-1}" == "1" ]]; then
+                pacman_install_available "NVIDIA 32-bit" lib32-nvidia-utils
+            fi
             ;;
         legacy)
             echo "=====> NVIDIA legacy drivers: nvidia-470xx-dkms (AUR)"
@@ -1085,10 +1089,10 @@ function install_desktop_browsers() {
             exit 1
             ;;
     esac
-    [[ "${TARGET_LIBREWOLF:-0}" == "1" ]] && install_aur_packages "LibreWolf" librewolf-bin
-    [[ "${TARGET_CHROMIUM:-0}" == "1" ]] && pacman -S --noconfirm --needed chromium
-    [[ "${TARGET_VIVALDI:-0}" == "1" ]]  && pacman -S --noconfirm --needed vivaldi
-    [[ "${TARGET_THUNDERBIRD:-0}" == "1" ]] && pacman -S --noconfirm --needed thunderbird
+    if [[ "${TARGET_LIBREWOLF:-0}" == "1" ]]; then install_aur_packages "LibreWolf" librewolf-bin; fi
+    if [[ "${TARGET_CHROMIUM:-0}" == "1" ]]; then pacman -S --noconfirm --needed chromium; fi
+    if [[ "${TARGET_VIVALDI:-0}" == "1" ]]; then pacman -S --noconfirm --needed vivaldi; fi
+    if [[ "${TARGET_THUNDERBIRD:-0}" == "1" ]]; then pacman -S --noconfirm --needed thunderbird; fi
 }
 
 function customize_image() {
@@ -1207,7 +1211,7 @@ EOF
         cat <<'EOF' >> /etc/default/grub
 
 for _cfg in /etc/default/grub.d/*.cfg; do
-    [ -r "$_cfg" ] && . "$_cfg"
+    if [ -r "$_cfg" ]; then . "$_cfg"; fi
 done
 EOF
     fi
@@ -1733,7 +1737,9 @@ function configure_locale_and_keyboard() {
     {
         printf 'KEYMAP=%s\n' "$kb"
         printf 'XKBLAYOUT=%s\n' "$kb"
-        [[ -n "$kbv" ]] && printf 'XKBVARIANT=%s\n' "$kbv"
+        if [[ -n "$kbv" ]]; then
+            printf 'XKBVARIANT=%s\n' "$kbv"
+        fi
     } > /etc/vconsole.conf
 }
 
@@ -2215,10 +2221,10 @@ function resolve_browser_selection() {
     fi
 
     if [[ "${ADVANCED_MODE:-0}" == "1" ]] && prompts_enabled; then
-        [[ -z "${TARGET_LIBREWOLF+x}" ]]   && interactive_toggle_pick TARGET_LIBREWOLF "LibreWolf" "Pre-install librewolf-bin (AUR)" "Skip" "LibreWolf" n
-        [[ -z "${TARGET_CHROMIUM+x}" ]]    && interactive_toggle_pick TARGET_CHROMIUM "Chromium" "Pre-install chromium" "Skip" "Chromium" n
-        [[ -z "${TARGET_VIVALDI+x}" ]]     && interactive_toggle_pick TARGET_VIVALDI "Vivaldi" "Pre-install vivaldi" "Skip" "Vivaldi" n
-        [[ -z "${TARGET_THUNDERBIRD+x}" ]] && interactive_toggle_pick TARGET_THUNDERBIRD "Thunderbird" "Pre-install thunderbird" "Skip" "Thunderbird" n
+        if [[ -z "${TARGET_LIBREWOLF+x}" ]]; then interactive_toggle_pick TARGET_LIBREWOLF "LibreWolf" "Pre-install librewolf-bin (AUR)" "Skip" "LibreWolf" n; fi
+        if [[ -z "${TARGET_CHROMIUM+x}" ]]; then interactive_toggle_pick TARGET_CHROMIUM "Chromium" "Pre-install chromium" "Skip" "Chromium" n; fi
+        if [[ -z "${TARGET_VIVALDI+x}" ]]; then interactive_toggle_pick TARGET_VIVALDI "Vivaldi" "Pre-install vivaldi" "Skip" "Vivaldi" n; fi
+        if [[ -z "${TARGET_THUNDERBIRD+x}" ]]; then interactive_toggle_pick TARGET_THUNDERBIRD "Thunderbird" "Pre-install thunderbird" "Skip" "Thunderbird" n; fi
     fi
 
     export TARGET_FIREFOX="${TARGET_FIREFOX:-1}"
@@ -2312,10 +2318,10 @@ function resolve_gpu_and_extras_choices() {
         fi
     fi
     if [[ "${ADVANCED_MODE:-0}" == "1" ]] && prompts_enabled && ! is_tiny_profile; then
-        [[ -z "${TARGET_FWUPD+x}" ]]     && interactive_toggle_pick TARGET_FWUPD "fwupd" "Pre-install fwupd" "Skip" "fwupd" n
-        [[ -z "${TARGET_COCKPIT+x}" ]]   && interactive_toggle_pick TARGET_COCKPIT "Cockpit" "Pre-install Cockpit web console" "Skip" "Cockpit" n
-        [[ -z "${TARGET_REFLECTOR+x}" ]] && interactive_toggle_pick TARGET_REFLECTOR "Reflector" "Pre-install reflector mirror ranker" "Skip" "Reflector" n
-        [[ -z "${TARGET_BLUETOOTH+x}" ]] && interactive_toggle_pick TARGET_BLUETOOTH "Bluetooth" "Pre-install bluez + bluez-utils" "Skip" "Bluetooth" n
+        if [[ -z "${TARGET_FWUPD+x}" ]]; then interactive_toggle_pick TARGET_FWUPD "fwupd" "Pre-install fwupd" "Skip" "fwupd" n; fi
+        if [[ -z "${TARGET_COCKPIT+x}" ]]; then interactive_toggle_pick TARGET_COCKPIT "Cockpit" "Pre-install Cockpit web console" "Skip" "Cockpit" n; fi
+        if [[ -z "${TARGET_REFLECTOR+x}" ]]; then interactive_toggle_pick TARGET_REFLECTOR "Reflector" "Pre-install reflector mirror ranker" "Skip" "Reflector" n; fi
+        if [[ -z "${TARGET_BLUETOOTH+x}" ]]; then interactive_toggle_pick TARGET_BLUETOOTH "Bluetooth" "Pre-install bluez + bluez-utils" "Skip" "Bluetooth" n; fi
     fi
 
     if [[ "$AVB_OUTPUT_KIND" == "iso" && -z "${TARGET_ISO_COMP:-}" ]]; then
@@ -2482,7 +2488,7 @@ function load_config_file() {
                 TARGET_NAME|TARGET_EXPORT_PROFILE|GRUB_LIVEBOOT_LABEL|\
                 ARCHISO_BUILDER_WORKSPACE|AVB_WORKSPACE|AVB_OUTPUT_DIR|AVB_UI_MODE|\
                 NO_CONFIRM|INTERACTIVE|ADVANCED_MODE|HOOKS_DIR)
-                    [[ -n "$val" ]] && export "$key=$val"
+                    if [[ -n "$val" ]]; then export "$key=$val"; fi
                     ;;
                 *)
                     ui_warn "Config: ignoring unknown key '$key'"
@@ -2576,7 +2582,10 @@ function generate_config_wizard() {
         _alloc="${UI_REPLY,,}"
         ui_input "User mode" "User mode (build / deploy)" "deploy"
         _user_mode="${UI_REPLY,,}"
-        [[ "$AVB_OUTPUT_KIND" == "vm" ]] && { ui_input "VM formats" "VM exports (qcow2,vdi,vmdk,vhdx / all / none)" "qcow2"; _vm_formats="${UI_REPLY,,}"; }
+        if [[ "$AVB_OUTPUT_KIND" == "vm" ]]; then
+            ui_input "VM formats" "VM exports (qcow2,vdi,vmdk,vhdx / all / none)" "qcow2"
+            _vm_formats="${UI_REPLY,,}"
+        fi
     fi
 
     ui_input "Mirror" "Arch Pacman mirror URL" "$(default_mirror_for_target)"
@@ -2630,10 +2639,10 @@ EOF
             echo "TARGET_DISK_SIZE_GB=${_disk_size}"
             echo "TARGET_IMG_ALLOC=${_alloc}"
             echo "TARGET_USER_MODE=${_user_mode}"
-            [[ -n "${_vm_formats:-}" ]] && echo "TARGET_VM_FORMATS=${_vm_formats}"
+            if [[ -n "${_vm_formats:-}" ]]; then echo "TARGET_VM_FORMATS=${_vm_formats}"; fi
         } >> "$out_path"
     fi
-    [[ -n "$_name" ]] && echo "TARGET_NAME=${_name}" >> "$out_path"
+    if [[ -n "$_name" ]]; then echo "TARGET_NAME=${_name}" >> "$out_path"; fi
 
     echo
     ui_ok "Config written to: $out_path"

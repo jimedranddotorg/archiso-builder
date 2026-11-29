@@ -55,7 +55,7 @@ regen_grub() {
             cat <<'EOF' >> /etc/default/grub
 
 for _cfg in /etc/default/grub.d/*.cfg; do
-    [ -r "$_cfg" ] && . "$_cfg"
+    if [ -r "$_cfg" ]; then . "$_cfg"; fi
 done
 EOF
         fi

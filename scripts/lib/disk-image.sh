@@ -243,7 +243,9 @@ function disk_image_resolve_credentials() {
     if [[ "$AVB_IMAGE_KIND" == "vm" ]]; then
         if [[ -n "${TARGET_VM_FORMATS:-}" ]]; then
             export TARGET_VM_FORMATS="${TARGET_VM_FORMATS,,}"
-            [[ "$TARGET_VM_FORMATS" == "all" ]] && export TARGET_VM_FORMATS="qcow2,vdi,vmdk,vhdx"
+            if [[ "$TARGET_VM_FORMATS" == "all" ]]; then
+                export TARGET_VM_FORMATS="qcow2,vdi,vmdk,vhdx"
+            fi
         elif prompts_enabled; then
             while true; do
                 ui_input "VM export formats" "Formats (qcow2,vdi,vmdk,vhdx / all / none — compressed with xz)" "qcow2"
@@ -589,7 +591,9 @@ function compress_artifact_xz() {
 function fix_disk_output_ownership() {
     local owner=""
     if [[ "$(id -u)" -eq 0 ]]; then
-        [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]] && owner="$SUDO_USER"
+        if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+            owner="$SUDO_USER"
+        fi
     else
         owner="$(id -un)"
     fi
@@ -851,7 +855,7 @@ EOF
     compress_artifact_xz "$raw_dest"
 
     fix_disk_output_ownership
-    [[ "${ADVANCED_MODE:-0}" != "1" ]] && clean_workspace
+    if [[ "${ADVANCED_MODE:-0}" != "1" ]]; then clean_workspace; fi
 }
 
 function disk_image_print_build_result() {
@@ -862,15 +866,15 @@ function disk_image_print_build_result() {
         size="$(du -h --apparent-size "$xz_path" 2>/dev/null | awk '{print $1}')"
         ui_kv "Image (xz)" "$xz_path"
         ui_kv "Size"       "${size:-unknown}"
-        [[ -f "$xz_path.sha1" ]]   && ui_kv "SHA1"   "$(awk '{print $1}' "$xz_path.sha1")"
-        [[ -f "$xz_path.sha256" ]] && ui_kv "SHA256" "$(awk '{print $1}' "$xz_path.sha256")"
+        if [[ -f "$xz_path.sha1" ]]; then ui_kv "SHA1" "$(awk '{print $1}' "$xz_path.sha1")"; fi
+        if [[ -f "$xz_path.sha256" ]]; then ui_kv "SHA256" "$(awk '{print $1}' "$xz_path.sha256")"; fi
     fi
     if [[ "$AVB_IMAGE_KIND" == "vm" ]]; then
         local fmt out
         for fmt in ${TARGET_VM_FORMATS//,/ }; do
             [[ "$fmt" == "none" ]] && continue
             out="${OUTPUT_DIR:-?}/${TARGET_NAME:-image}.${fmt}.xz"
-            [[ -f "$out" ]] && ui_kv "Export ($fmt.xz)" "$out"
+            if [[ -f "$out" ]]; then ui_kv "Export ($fmt.xz)" "$out"; fi
         done
     fi
     echo

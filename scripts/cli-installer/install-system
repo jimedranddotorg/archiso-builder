@@ -477,7 +477,7 @@ step_begin() {
 }
 
 step_done() {
-    [ "$UI_MODE" != "tui" ] && ok "$*"
+    if [ "$UI_MODE" != "tui" ]; then ok "$*"; fi
 }
 
 close_gauge() {
@@ -780,7 +780,7 @@ tui_input() {
         [ "$allow_back" -eq 1 ] && [ "$STEP_NUM" -gt 1 ] && { UI_BACK=1; REPLY="__back__"; return 0; }
         die "Cancelled by user."
     fi
-    [ -z "$REPLY" ] && [ -n "$default" ] && REPLY="$default"
+    if [ -z "$REPLY" ] && [ -n "$default" ]; then REPLY="$default"; fi
 }
 
 tui_password() {
@@ -1071,7 +1071,9 @@ step_locale() {
                     [ "$c_tag" = "$default_locale" ] && seen_def=1
                     args+=("$c_tag" "$(describe_locale_code "$c_tag")")
                 done
-                [ "$seen_def" -eq 0 ] && [ -n "$default_locale" ] && args=("$default_locale" "$(describe_locale_code "$default_locale")" "${args[@]}")
+                if [ "$seen_def" -eq 0 ] && [ -n "$default_locale" ]; then
+                    args=("$default_locale" "$(describe_locale_code "$default_locale")" "${args[@]}")
+                fi
             else
                 if [ -z "$filter" ]; then
                     filtered="$(cat "$map_file")"
@@ -1131,7 +1133,7 @@ step_locale() {
                 local filtered=""
                 if [ -n "$filter" ]; then
                     filtered="$(grep -Fi -- "$filter" "$map_file" || true)"
-                    [ -z "$filtered" ] && { warn "No locales matched '$filter'."; filter=""; show_all=0; continue; }
+                    if [ -z "$filtered" ]; then warn "No locales matched '$filter'."; filter=""; show_all=0; continue; fi
                 else
                     filtered="$(cat "$map_file")"
                 fi
@@ -1392,12 +1394,12 @@ describe_timezone() {
 }
 
 detect_default_timezone() {
-    [ -n "$TIMEZONE" ] && [ -e "/usr/share/zoneinfo/$TIMEZONE" ] && { echo "$TIMEZONE"; return 0; }
+    if [ -n "$TIMEZONE" ] && [ -e "/usr/share/zoneinfo/$TIMEZONE" ]; then echo "$TIMEZONE"; return 0; fi
     local current_tz=""
-    [ -L /etc/localtime ] && {
+    if [ -L /etc/localtime ]; then
         local lt; lt="$(readlink -f /etc/localtime 2>/dev/null || true)"
-        [[ "$lt" == /usr/share/zoneinfo/* ]] && current_tz="${lt#/usr/share/zoneinfo/}"
-    }
+        if [[ "$lt" == /usr/share/zoneinfo/* ]]; then current_tz="${lt#/usr/share/zoneinfo/}"; fi
+    fi
     [ "$current_tz" = "Etc/UTC" ] && current_tz="UTC"
     if [ -n "$current_tz" ] && [ -e "/usr/share/zoneinfo/$current_tz" ] && [ "$current_tz" != "UTC" ]; then
         echo "$current_tz"; return 0
@@ -1528,7 +1530,7 @@ list_block_devices() {
 available_root_filesystems() {
     local fs
     for fs in ext4 btrfs xfs f2fs ext3 ext2 jfs; do
-        command -v "mkfs.${fs}" >/dev/null 2>&1 && printf '%s\n' "$fs"
+        if command -v "mkfs.${fs}" >/dev/null 2>&1; then printf '%s\n' "$fs"; fi
     done
 }
 
@@ -1555,7 +1557,7 @@ choose_root_filesystem() {
         done
         [ "$allow_keep" -eq 1 ] && [ -n "$existing_fs" ] && args+=("keep" "Keep existing ${existing_fs} filesystem")
         tui_menu "Root (/) Filesystem" "Choose root filesystem:" "format_${ROOT_FSTYPE:-${fs_list[0]}}" "${args[@]}"
-        [ "$UI_BACK" -eq 1 ] && return 0
+        if [ "$UI_BACK" -eq 1 ]; then return 0; fi
     else
         local tags=() choices=() fs
         for fs in "${fs_list[@]}"; do
@@ -1567,7 +1569,7 @@ choose_root_filesystem() {
         [ "$UI_BACK" -eq 1 ] && return 0
         local idx
         for (( idx=0; idx<${#choices[@]}; idx++ )); do
-            [ "${choices[$idx]}" = "$REPLY" ] && { REPLY="${tags[$idx]}"; break; }
+            if [ "${choices[$idx]}" = "$REPLY" ]; then REPLY="${tags[$idx]}"; break; fi
         done
     fi
 
@@ -1646,7 +1648,7 @@ configure_manual_partitions() {
     local default_root="" p cur_fs=""
     for p in "${parts[@]}"; do
         cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
-        [[ "$cur_fs" =~ ^(ext4|btrfs|xfs|f2fs|ext3|ext2|jfs)$ ]] && { default_root="$p"; break; }
+        if [[ "$cur_fs" =~ ^(ext4|btrfs|xfs|f2fs|ext3|ext2|jfs)$ ]]; then default_root="$p"; break; fi
     done
     pick_partition_menu "Root partition (/)" "Select the root (/) partition:" "$default_root" 0 "" "${parts[@]}"
     [ "$UI_BACK" -eq 1 ] && return 0
@@ -1667,13 +1669,13 @@ configure_manual_partitions() {
         remaining_for_efi+=("$p")
         if [ -z "$default_efi" ]; then
             cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
-            [ "$cur_fs" = "vfat" ] && default_efi="$p"
+            if [ "$cur_fs" = "vfat" ]; then default_efi="$p"; fi
         fi
     done
 
     EFI_PART=""; FORMAT_EFI=0
     if [ "${#remaining_for_efi[@]}" -eq 0 ]; then
-        [ "$allow_no_efi" -eq 0 ] && die "UEFI installation requires a separate EFI System Partition (/boot/efi)."
+        if [ "$allow_no_efi" -eq 0 ]; then die "UEFI installation requires a separate EFI System Partition (/boot/efi)."; fi
     else
         pick_partition_menu "EFI partition (/boot/efi)" "Select the EFI System Partition:" "${default_efi:-${remaining_for_efi[0]}}" "$allow_no_efi" "Skip (legacy BIOS-only)" "${remaining_for_efi[@]}"
         [ "$UI_BACK" -eq 1 ] && return 0
@@ -1696,7 +1698,7 @@ configure_manual_partitions() {
         [ -n "$EFI_PART" ] && [ "$p" = "$EFI_PART" ] && continue
         remaining_for_swap+=("$p")
         cur_fs="$(blkid -s TYPE -o value "$p" 2>/dev/null || true)"
-        [ "$cur_fs" = "swap" ] && default_swap="$p"
+        if [ "$cur_fs" = "swap" ]; then default_swap="$p"; fi
     done
     SWAP_PART=""; FORMAT_SWAP=0
     if [ "${#remaining_for_swap[@]}" -gt 0 ]; then
@@ -1748,7 +1750,7 @@ step_disk() {
 
     local j
     for (( j=0; j<${#d_devs[@]}; j++ )); do
-        [ "${d_devs[$j]}" = "$DISK_TARGET" ] && DISK_TARGET_DESC="${d_descs[$j]}"
+        if [ "${d_devs[$j]}" = "$DISK_TARGET" ]; then DISK_TARGET_DESC="${d_descs[$j]}"; fi
     done
 
     if [ "$UI_MODE" = "tui" ]; then
@@ -1771,7 +1773,7 @@ step_disk() {
         FORMAT_ROOT=1; FORMAT_EFI=1; FORMAT_SWAP=1; EFI_PART=""; ROOT_PART=""; SWAP_PART=""
     else
         configure_manual_partitions "$DISK_TARGET"
-        [ "$UI_BACK" -eq 1 ] && { UI_BACK=0; step_disk; return 0; }
+        if [ "$UI_BACK" -eq 1 ]; then UI_BACK=0; step_disk; return 0; fi
     fi
     step_done "Target disk: $DISK_TARGET ($DISK_MODE, fs=$ROOT_FSTYPE)"
 }
@@ -1896,7 +1898,7 @@ step_summary() {
             abort)         die "Aborted by user." ;;
         esac
         tui_yesno "Confirm Disk Write" "ALL CHANGES WILL BE WRITTEN TO ${DISK_TARGET}!\n\nBegin installing ${DISTRO_NAME} now?" "n" "Write & Install" "Go Back"
-        [ "$REPLY" != "y" ] && { SUMMARY_JUMP_STEP=7; return 0; }
+        if [ "$REPLY" != "y" ]; then SUMMARY_JUMP_STEP=7; return 0; fi
     else
         printf '\n%s\n' "$summary_body"
         text_choice "Choose an action:" 1 \
@@ -1973,11 +1975,11 @@ partition_erase() {
 }
 
 format_manual_partitions() {
-    [ "$FORMAT_ROOT" -eq 1 ] && format_root_partition "$ROOT_PART" "$ROOT_FSTYPE"
-    [ -n "$EFI_PART" ] && [ "$FORMAT_EFI" -eq 1 ] && mkfs.fat -F32 -n EFI "$EFI_PART" >/dev/null
+    if [ "$FORMAT_ROOT" -eq 1 ]; then format_root_partition "$ROOT_PART" "$ROOT_FSTYPE"; fi
+    if [ -n "$EFI_PART" ] && [ "$FORMAT_EFI" -eq 1 ]; then mkfs.fat -F32 -n EFI "$EFI_PART" >/dev/null; fi
     if [ -n "$SWAP_PART" ]; then
         swapoff "$SWAP_PART" 2>/dev/null || true
-        [ "$FORMAT_SWAP" -eq 1 ] && mkswap -L swap "$SWAP_PART" >/dev/null
+        if [ "$FORMAT_SWAP" -eq 1 ]; then mkswap -L swap "$SWAP_PART" >/dev/null; fi
     fi
 }
 
@@ -2070,7 +2072,7 @@ restore_target_boot_kernels() {
     done
     local ucode
     for ucode in intel-ucode.img amd-ucode.img; do
-        [ -f "${LIVE_ARCH_DIR}/boot/${ucode}" ] && cp -f "${LIVE_ARCH_DIR}/boot/${ucode}" "$TARGET_ROOT/boot/${ucode}"
+        if [ -f "${LIVE_ARCH_DIR}/boot/${ucode}" ]; then cp -f "${LIVE_ARCH_DIR}/boot/${ucode}" "$TARGET_ROOT/boot/${ucode}"; fi
     done
 }
 
@@ -2102,7 +2104,7 @@ configure_keyboard() {
     {
         printf 'KEYMAP=%s\n' "$KEYBOARD_LAYOUT"
         printf 'XKBLAYOUT=%s\n' "$KEYBOARD_LAYOUT"
-        [ -n "$KEYBOARD_VARIANT" ] && printf 'XKBVARIANT=%s\n' "$KEYBOARD_VARIANT"
+        if [ -n "$KEYBOARD_VARIANT" ]; then printf 'XKBVARIANT=%s\n' "$KEYBOARD_VARIANT"; fi
     } > "$TARGET_ROOT/etc/vconsole.conf"
     mkdir -p "$TARGET_ROOT/etc/X11/xorg.conf.d"
     cat > "$TARGET_ROOT/etc/X11/xorg.conf.d/00-keyboard.conf" <<EOF
@@ -2110,9 +2112,11 @@ Section "InputClass"
     Identifier "system-keyboard"
     MatchIsKeyboard "on"
     Option "XkbLayout" "${KEYBOARD_LAYOUT}"
-$([ -n "$KEYBOARD_VARIANT" ] && printf '    Option "XkbVariant" "%s"\n' "$KEYBOARD_VARIANT")
-EndSection
 EOF
+    if [ -n "$KEYBOARD_VARIANT" ]; then
+        printf '    Option "XkbVariant" "%s"\n' "$KEYBOARD_VARIANT" >> "$TARGET_ROOT/etc/X11/xorg.conf.d/00-keyboard.conf"
+    fi
+    printf 'EndSection\n' >> "$TARGET_ROOT/etc/X11/xorg.conf.d/00-keyboard.conf"
 }
 
 create_target_user() {

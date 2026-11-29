@@ -6,8 +6,8 @@
 UI_USE_COLOR_OUT=0
 UI_USE_COLOR_ERR=0
 if [[ "${TERM:-}" != "dumb" ]] && [[ -z "${NO_COLOR:-}" ]]; then
-    [[ -t 1 ]] && UI_USE_COLOR_OUT=1
-    [[ -t 2 ]] && UI_USE_COLOR_ERR=1
+    if [[ -t 1 ]]; then UI_USE_COLOR_OUT=1; fi
+    if [[ -t 2 ]]; then UI_USE_COLOR_ERR=1; fi
 fi
 UI_USE_COLOR="$UI_USE_COLOR_OUT"
 

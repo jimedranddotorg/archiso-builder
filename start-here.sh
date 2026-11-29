@@ -92,12 +92,12 @@ _avb_run_in_docker_arch() {
     local ev
     for ev in TERM NO_COLOR AVB_UI_MODE BUILD_DISTRO BUILD_OUTPUT ADVANCED_MODE \
               NO_CONFIRM INTERACTIVE AVB_FORCE_NONINTERACTIVE_RUN; do
-        [[ -n "${!ev:-}" ]] && docker_args+=(-e "${ev}=${!ev}")
+        if [[ -n "${!ev:-}" ]]; then docker_args+=(-e "${ev}=${!ev}"); fi
     done
     while IFS='=' read -r ev _; do
         case "$ev" in
             TARGET_*|GRUB_LIVEBOOT_LABEL)
-                [[ -n "${!ev:-}" ]] && docker_args+=(-e "${ev}=${!ev}")
+                if [[ -n "${!ev:-}" ]]; then docker_args+=(-e "${ev}=${!ev}"); fi
                 ;;
         esac
     done < <(env)
@@ -247,9 +247,9 @@ install_host_deps() {
     for d in "${deps[@]}"; do
         seen=0
         for u in "${uniq_deps[@]+"${uniq_deps[@]}"}"; do
-            [[ "$u" == "$d" ]] && { seen=1; break; }
+            if [[ "$u" == "$d" ]]; then seen=1; break; fi
         done
-        [[ "$seen" -eq 0 ]] && uniq_deps+=("$d")
+        if [[ "$seen" -eq 0 ]]; then uniq_deps+=("$d"); fi
     done
 
     for d in "${uniq_deps[@]}"; do
